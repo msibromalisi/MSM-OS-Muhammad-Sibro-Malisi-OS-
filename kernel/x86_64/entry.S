@@ -16,6 +16,7 @@ mb2_header_start:
     .short 0
     .long 12
     .long 6
+    .balign 8
     /* End tag. */
     .short 0
     .short 0
