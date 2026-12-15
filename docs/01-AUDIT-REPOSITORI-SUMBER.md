@@ -94,3 +94,39 @@ Run CI lain pada branch dokumentasi juga berhenti saat pemeriksaan dependensi ka
 ## Risiko arsitektur x86-64 yang perlu ditutup
 
 Workflow x86_64 menyatakan akan membangun kernel ELF dan ISO lalu menjalankan QEMU, tetapi inventaris pohon sumber perlu ditelusuri sampai ke input native, entry point, linker script, dan tool pembentuk image. Modul TypeScript seperti validator ELF/Multiboot2 atau pembangun ELF bukan pengganti implementasi kernel freestanding. Migrasi x86-64 hanya boleh disetujui setelah rantai build dapat ditelusuri dari sumber native sampai log boot.
+
+
+## Koreksi dan pendalaman audit x86-64
+
+Pemeriksaan lanjutan terhadap commit sumber yang sama menemukan bahwa pernyataan "belum ada implementasi x86-64" terlalu luas. Ada jalur pembentukan kode mesin x86-64 melalui compiler/tooling TypeScript, meskipun tidak ditemukan direktori sumber native x86-64 sebanding dengan `src/runtime/os/arch/arm64/`.
+
+Komponen yang teridentifikasi:
+
+- `src/compiler/targets/kernel/x86-bootstrap-encoder.ts`: encoder TypeScript yang menghasilkan byte instruksi bootstrap x86-64. Komentar/kontraknya mencakup pemeriksaan Multiboot2, inisialisasi UART, CPUID, transisi long mode, paging, GDT/IDT, syscall, dan pengujian user mode.
+- `src/compiler/targets/kernel/kernel-elf-builder.ts`: membangun ELF64 x86-64 dan menyisipkan payload dari encoder tersebut secara default.
+- `src/compiler/targets/kernel/boot-headers.ts`: membentuk header Multiboot2.
+- `src/compiler/targets/kernel/multiboot2-validator.ts` dan `elf64-validator.ts`: validator struktur biner.
+- `scripts/generate-phase50-artifacts.ts`: membangun artefak kernel, user ELF, dan ISO.
+- `scripts/run-phase50-qemu.sh`: menjalankan QEMU dan memeriksa sentinel serial.
+- `src/runtime/os/hal/x86_64-hal.ts`: HAL berbasis TypeScript yang memakai Map/in-memory state untuk port, memori, timer, dan konsol; ini bukan driver native yang mengeksekusi instruksi I/O pada perangkat keras.
+
+Dengan demikian, status x86-64 yang akurat adalah: **ada pipeline generator kode mesin dan pembentuk ELF64 yang diklaim menghasilkan bootstrap native; belum ada bukti boot aktual yang lulus pada run CI yang diperiksa; belum ditemukan pohon sumber C/assembly x86-64 yang terpisah; HAL TypeScript tidak boleh disamakan dengan HAL native.**
+
+Dokumen arsitektur sumber `docs/arsitektur/TAHAP-04-FONDASI-IMPLEMENTASI-KERNEL-X86-64.md` sendiri membedakan pemeriksaan struktural dari boot QEMU dan mencatat kriteria boot yang belum dicentang pada commit dokumen tersebut. Klaim fase tersebut tetap perlu dibuktikan ulang terhadap commit sumber yang dipatok.
+
+### Kegagalan CI dikonfirmasi
+
+Isi `package.json` pada commit sumber yang dipatok memperlihatkan koma setelah entri terakhir `test:realtime-device-sessions-v449` sebelum penutup objek `scripts`. Ini JSON tidak valid dan konsisten dengan error `EJSONPARSE` pada `npm ci` yang tercatat di run `49670801043`. Karena kegagalan terjadi sebelum langkah build dan QEMU, run tersebut tidak memberi hasil uji boot.
+
+### Kesimpulan migrasi yang diperbarui
+
+1. Jangan membuat ulang x86-64 dari nol sebelum mengaudit encoder, ELF builder, validator, dan skrip QEMU yang sudah ada.
+2. Migrasi kandidat x86-64 sebagai satu rantai yang dapat dilacak, bukan file terpisah tanpa dependensi.
+3. Pisahkan generator host TypeScript, byte kode mesin yang dihasilkan, HAL model, dan kernel yang benar-benar berjalan di QEMU/perangkat.
+4. Validasi bahwa byte yang dihasilkan encoder benar-benar instruksi yang benar, entry point konsisten, Multiboot2 header dapat ditemukan GRUB, dan seluruh sentinel datang dari serial log QEMU aktual.
+5. Setelah jalur x86-64 teruji, barulah rancang migrasi ARM64 native secara terpisah.
+
+
+### Catatan tambahan pada skrip QEMU
+
+`scripts/run-phase50-qemu.sh` pada sumber lama memiliki cabang yang mengembalikan exit code 0 bila `qemu-system-x86_64` tidak tersedia, dengan status teks `NOT EXECUTED / SIMULATION_ONLY`. Ini berguna untuk membedakan host tanpa QEMU, tetapi berbahaya bila pemanggil CI hanya menilai exit code. Pipeline sertifikasi wajib memastikan QEMU terpasang dan harus gagal jika pengujian yang diwajibkan tidak dieksekusi. Status `CI_READY` bukan status `QEMU_PASS`.
