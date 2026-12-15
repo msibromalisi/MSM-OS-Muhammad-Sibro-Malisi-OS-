@@ -76,3 +76,21 @@ Gunakan status berikut secara konsisten:
 6. Pindahkan hanya komponen yang telah ditinjau melalui pull request terpisah.
 
 Dokumen ini adalah audit awal berbasis metadata dan struktur Git. Dokumen ini tidak menyatakan bahwa seluruh 3.726 entri telah ditinjau baris demi baris.
+
+
+## Diagnostik CI terperinci
+
+Log job dari workflow sumber `kernel-boot-qemu.yml` pada run `49670801043` menunjukkan kedua job (AArch64 dan x86_64) berhenti pada langkah `npm ci`, sebelum typecheck, perakitan objek kernel, validasi QEMU, pembuatan ELF/ISO, atau boot test dijalankan. Pesan yang dilaporkan adalah:
+
+- Kode: `EJSONPARSE`.
+- Berkas: `package.json`.
+- Lokasi: baris 226, kolom 3.
+- Penyebab yang ditunjukkan parser: koma setelah entri terakhir pada objek `scripts` sebelum kurung tutup, sehingga berkas JSON tidak valid.
+
+Cuplikan pada commit sumber memperlihatkan entri terakhir `test:realtime-device-sessions-v449` diikuti koma kosong sebelum `},`. Akibatnya, workflow tidak mencapai tahap pengujian kernel. Kegagalan ini bukan bukti bahwa kernel gagal boot; juga bukan bukti bahwa kernel berhasil boot. Hasil boot pada run tersebut **belum diuji**.
+
+Run CI lain pada branch dokumentasi juga berhenti saat pemeriksaan dependensi karena masalah parsing yang sama. Perbaikan harus dilakukan pada repositori sumber oleh pemilik/maintainer yang berwenang atau setelah kode tersebut dimigrasikan secara sah ke repositori MSM OS. Audit ini tidak mengubah repositori sumber.
+
+## Risiko arsitektur x86-64 yang perlu ditutup
+
+Workflow x86_64 menyatakan akan membangun kernel ELF dan ISO lalu menjalankan QEMU, tetapi inventaris pohon sumber perlu ditelusuri sampai ke input native, entry point, linker script, dan tool pembentuk image. Modul TypeScript seperti validator ELF/Multiboot2 atau pembangun ELF bukan pengganti implementasi kernel freestanding. Migrasi x86-64 hanya boleh disetujui setelah rantai build dapat ditelusuri dari sumber native sampai log boot.
