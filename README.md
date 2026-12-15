@@ -12,7 +12,7 @@ Sistem operasi independen dengan Bahasa MSM dan antarmuka berbahasa Indonesia.
 
 ## Status proyek
 
-<badge>Fondasi dan audit awal</badge>
+**Status: Fondasi dan audit awal**
 
 Repositori sedang dalam tahap penataan fondasi dan audit terkontrol terhadap repositori sumber terdahulu. Kode belum dimigrasikan secara massal. Build kernel, boot QEMU, dan kesiapan ISO belum dinyatakan lulus pada repositori MSM OS ini.
 
