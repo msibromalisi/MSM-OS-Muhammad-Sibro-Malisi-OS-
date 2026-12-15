@@ -6,6 +6,11 @@ static inline void outb(uint16_t port, uint8_t value)
     __asm__ volatile ("outb %0, %1" : : "a"(value), "Nd"(port) : "memory");
 }
 
+static inline void outl(uint16_t port, uint32_t value)
+{
+    __asm__ volatile ("outl %0, %1" : : "a"(value), "Nd"(port) : "memory");
+}
+
 static inline uint8_t inb(uint16_t port)
 {
     uint8_t value;
@@ -13,10 +18,10 @@ static inline uint8_t inb(uint16_t port)
     return value;
 }
 
-static inline void qemu_debug_exit(uint8_t value)
+static inline void qemu_debug_exit(uint32_t value)
 {
-    /* The QEMU device is configured for a one-byte I/O access. */
-    outb(0x00f4, value);
+    /* Match QEMU isa-debug-exit's conventional 32-bit I/O access width. */
+    outl(0x00f4, value);
 }
 
 static void serial_initialize(void)
