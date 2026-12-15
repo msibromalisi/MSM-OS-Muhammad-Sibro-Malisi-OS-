@@ -4,7 +4,6 @@ KERNEL_ELF := $(BUILD_DIR)/msm-kernel.elf
 KERNEL_OBJECTS := $(BUILD_DIR)/entry.o $(BUILD_DIR)/kernel.o
 
 CC ?= gcc
-AS ?= gcc
 LD ?= ld
 CFLAGS := -std=c11 -O2 -Wall -Wextra -Werror -ffreestanding -fno-stack-protector -fno-pic -fno-pie -fno-asynchronous-unwind-tables -fno-unwind-tables -m64 -mno-red-zone -mcmodel=small
 ASFLAGS := -m64 -ffreestanding -fno-pic -fno-pie
@@ -18,7 +17,7 @@ $(BUILD_DIR):
 	mkdir -p $(BUILD_DIR)
 
 $(BUILD_DIR)/entry.o: kernel/x86_64/entry.S | $(BUILD_DIR)
-	$(AS) $(ASFLAGS) -c $< -o $@
+	$(CC) $(ASFLAGS) -c $< -o $@
 
 $(BUILD_DIR)/kernel.o: kernel/x86_64/kernel.c | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -c $< -o $@
