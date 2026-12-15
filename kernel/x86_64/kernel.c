@@ -359,6 +359,7 @@ void kernel_main(uint32_t multiboot_information_address)
 {
     serial_initialize();
     serial_write_string("MSM OS x86-64: kernel native aktif.\n");
+    serial_write_string("MSM_OS_X86_64_MB2_VALIDATE_BEGIN\n");
 
     if (!multiboot2_information_valid(multiboot_information_address)) {
         serial_write_string("MSM_OS_X86_64_MEMORY_MAP_FAIL\n");
@@ -369,7 +370,9 @@ void kernel_main(uint32_t multiboot_information_address)
     }
 
     serial_write_string("MSM_OS_X86_64_MEMORY_MAP_OK\n");
+    serial_write_string("MSM_OS_X86_64_PMM_INIT_BEGIN\n");
     physical_memory_initialize(multiboot_information_address);
+    serial_write_string("MSM_OS_X86_64_PMM_INIT_DONE\n");
 
     const uint64_t page_a = physical_page_allocate();
     const uint64_t page_b = physical_page_allocate();
