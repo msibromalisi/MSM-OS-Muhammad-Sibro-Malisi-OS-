@@ -29,9 +29,18 @@ set -e
 
 cat "$LOG" 2>/dev/null || true
 
-if ! grep -Fq "MSM_OS_X86_64_BOOT_OK" "$LOG"; then
-  echo "[GAGAL] Sentinel kernel tidak ditemukan (exit code $status)."
+for sentinel in MSM_OS_X86_64_MEMORY_MAP_OK MSM_OS_X86_64_PMM_OK MSM_OS_X86_64_BOOT_OK; do
+  if ! grep -Fq "$sentinel" "$LOG"; then
+    echo "[GAGAL] Sentinel $sentinel tidak ditemukan (exit code $status)."
   tail -n 100 "$DEBUG" 2>/dev/null || true
+    tail -n 100 "$DEBUG" 2>/dev/null || true
+    exit 1
+  fi
+done
+
+if grep -Fq "MSM_OS_X86_64_PMM_FAIL" "$LOG" ||
+   grep -Fq "MSM_OS_X86_64_MEMORY_MAP_FAIL" "$LOG"; then
+  echo "[GAGAL] Kernel melaporkan kegagalan subsistem."
   exit 1
 fi
 
