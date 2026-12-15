@@ -22,7 +22,9 @@ jobs:
       - name: Install toolchain
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends             build-essential binutils grub-pc-bin grub-common xorriso mtools             qemu-system-x86
+          sudo apt-get install -y --no-install-recommends \
+            build-essential binutils grub-pc-bin grub-common xorriso mtools \
+            qemu-system-x86
 
       - name: Build kernel
         run: make clean all
