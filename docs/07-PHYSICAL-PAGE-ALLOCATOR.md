@@ -1,0 +1,40 @@
+# Physical Page Allocator Eksperimental
+
+## Tujuan
+
+Menyediakan alokasi halaman fisik dasar untuk bootstrap kernel x86-64. Implementasi ini dibatasi pada rentang fisik 0–1 GiB karena hanya rentang tersebut yang identity-mapped oleh bootstrap saat ini.
+
+## Implementasi
+
+- Bitmap statis dengan satu bit per halaman 4 KiB.
+- Seluruh halaman awalnya berstatus reserved.
+- Hanya halaman lengkap yang berada di dalam entri memory map bertipe available yang dibuka.
+- Batas atas rentang dipotong pada 1 GiB; memori di atasnya belum dapat dialokasikan.
+- Memori rendah sampai 1 MiB tetap dicadangkan.
+- Simbol linker `__kernel_start` dan `__kernel_end` menandai seluruh image kernel, termasuk BSS dan bitmap.
+- Blok informasi Multiboot2 dicadangkan.
+- Rentang modul yang dilaporkan Multiboot2 dicadangkan agar tidak tertimpa allocator.
+- Alokasi mengembalikan alamat fisik halaman 4 KiB atau nol jika kehabisan memori.
+
+## Smoke test
+
+Kernel mencoba mengalokasikan tiga halaman, lalu memeriksa bahwa:
+
+- Tidak ada hasil nol.
+- Ketiga alamat berbeda.
+- Ketiga alamat sejajar 4 KiB.
+
+Jika berhasil, kernel menulis `MSM_OS_X86_64_PMM_OK`. Jika gagal, kernel menulis `MSM_OS_X86_64_PMM_FAIL` dan mengakhiri QEMU dengan status gagal.
+
+## Batasan penting
+
+- Belum ada fungsi free/release.
+- Belum ada lock atau sinkronisasi SMP; implementasi hanya untuk satu CPU dan interrupt dinonaktifkan.
+- Belum ada virtual memory manager, heap, page-table mapping API, NUMA, atau dukungan RAM di atas 1 GiB.
+- Belum ada reclaim bootloader memory selain rentang modul yang secara eksplisit dicadangkan.
+- Belum ada pengujian stress, fragmentation, atau pengujian pada perangkat fisik.
+- Bitmap statis mengonsumsi 32 KiB untuk mengelola 1 GiB dengan halaman 4 KiB.
+
+## Gerbang penerimaan
+
+Perubahan hanya dinyatakan lulus setelah CI melakukan build bersih, validasi ELF/Multiboot2, pembuatan ISO, boot QEMU, menemukan sentinel memory map dan PMM, serta memverifikasi debug-exit sukses.
