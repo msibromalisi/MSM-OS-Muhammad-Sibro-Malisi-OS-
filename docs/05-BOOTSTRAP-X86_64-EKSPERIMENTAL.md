@@ -10,10 +10,13 @@ Kernel native minimal ELF64 yang dimuat GRUB Multiboot2, berpindah ke long mode 
 4. Bootstrap mengaktifkan PAE, EFER.LME, paging, dan berpindah ke kode 64-bit.
 5. Entry menyiapkan stack dan meneruskan pointer informasi boot ke `kernel_main`.
 6. Kernel menginisialisasi UART COM1 dan menulis `MSM_OS_X86_64_BOOT_OK`.
-7. Kernel menulis satu byte ke port `0xF4`; QEMU dikonfigurasi `isa-debug-exit,iobase=0xf4,iosize=0x01`. Nilai `0x10` semestinya menghasilkan exit code 33.
+7. Kernel melakukan akses I/O 32-bit (`outl`) ke port `0xF4`; QEMU dikonfigurasi `isa-debug-exit,iobase=0xf4,iosize=0x04`. Nilai `0x10` semestinya menghasilkan exit code 33.
 
 ## Bukti CI terdahulu
-Workflow run `49674049009`: build ELF64, validasi ELF/Multiboot2, dan pembuatan ISO lulus. Serial QEMU menunjukkan `MSM_OS_X86_64_BOOT_OK`, tetapi debug-exit gagal dan QEMU timeout dengan kode 124. Branch perbaikan terbaru mengubah operasi debug-exit menjadi byte dan menyamakan iosize. Hasilnya menunggu CI baru.
+- Run `49674049009` dan `49674529545`: kompilasi ELF64, validasi ELF/Multiboot2, dan pembuatan ISO berhasil.
+- Run `49674529545` juga membuktikan kernel mencapai `kernel_main` melalui sentinel serial `MSM_OS_X86_64_BOOT_OK`.
+- Run tersebut tetap gagal pada tahap debug-exit: QEMU timeout dengan kode 124, bukan kode 33.
+- Perbaikan terbaru mencoba menyelaraskan operasi kernel dengan pola akses 32-bit yang lazim pada perangkat `isa-debug-exit`. Perubahan ini belum tervalidasi CI.
 
 ## Perintah
 - `make clean all` — membangun ELF64.
@@ -28,4 +31,4 @@ Workflow run `49674049009`: build ELF64, validasi ELF/Multiboot2, dan pembuatan 
 - Belum ada UEFI native, secure boot, installer, atau pengujian perangkat fisik.
 
 ## Status
-**Eksperimental — sentinel serial sudah terbukti, mekanisme debug-exit masih dalam perbaikan.** Jangan digunakan sebagai sistem utama.
+**Eksperimental — kernel mencapai fungsi utama dan ISO berhasil dibuat di CI; debug-exit belum lulus.** Jangan digunakan sebagai sistem utama.
