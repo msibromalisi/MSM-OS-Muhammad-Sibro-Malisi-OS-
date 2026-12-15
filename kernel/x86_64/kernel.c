@@ -109,6 +109,15 @@ static void serial_write_string(const char *value)
     }
 }
 
+
+static void serial_write_hex64(uint64_t value)
+{
+    static const char digits[] = "0123456789ABCDEF";
+    for (int shift = 60; shift >= 0; shift -= 4) {
+        serial_write_character(digits[(value >> (uint32_t)shift) & 0x0fu]);
+    }
+}
+
 static int multiboot2_information_valid(uint32_t information_address)
 {
     if ((information_address & 7u) != 0u ||
@@ -298,18 +307,46 @@ static void physical_memory_initialize(uint32_t information_address)
     const struct multiboot2_info *info =
         (const struct multiboot2_info *)(uintptr_t)information_address;
     const struct multiboot2_memory_map_tag *map = find_memory_map(info);
-    serial_write_string("MSM_OS_X86_64_PMM_MAP_FOUND\n");
+    if (map == (const struct multiboot2_memory_map_tag *)0 ||
+        map->size < sizeof(*map) ||
+        map->entry_size < sizeof(struct multiboot2_memory_map_entry) ||
+        (map->size - sizeof(*map)) % map->entry_size != 0u) {
+        serial_write_string("MSM_OS_X86_64_PMM_MAP_INVALID\\n");
+        qemu_debug_exit(0x11u);
+    }
+    serial_write_string("MSM_OS_X86_64_PMM_MAP_FOUND\\n");
+    serial_write_string("MSM_OS_X86_64_PMM_MAP_SIZE=");
+    serial_write_hex64(map->size);
+    serial_write_string(" ENTRY_SIZE=");
+    serial_write_hex64(map->entry_size);
+    serial_write_string("\\n");
     const uint8_t *entry_bytes = (const uint8_t *)map + sizeof(*map);
     const uint8_t *map_end = (const uint8_t *)map + map->size;
+    uint32_t entry_number = 0u;
 
     while (entry_bytes < map_end) {
         const struct multiboot2_memory_map_entry *entry =
             (const struct multiboot2_memory_map_entry *)(const void *)entry_bytes;
+        const uint64_t base = entry->base_address;
+        const uint64_t length = entry->length;
+        const uint32_t type = entry->type;
+        serial_write_string("MSM_OS_X86_64_PMM_ENTRY=");
+        serial_write_hex64(entry_number++);
+        serial_write_string(" BASE=");
+        serial_write_hex64(base);
+        serial_write_string(" LENGTH=");
+        serial_write_hex64(length);
+        serial_write_string(" TYPE=");
+        serial_write_hex64(type);
+        serial_write_string("\\n");
 
-        if (entry->type == MULTIBOOT2_MEMORY_AVAILABLE &&
-            entry->length != 0u) {
-            expose_usable_physical_range(
-                entry->base_address, entry->base_address + entry->length);
+        if (type == MULTIBOOT2_MEMORY_AVAILABLE && length != 0u) {
+            if (length > UINT64_MAX - base) {
+                serial_write_string("MSM_OS_X86_64_PMM_RANGE_OVERFLOW\\n");
+                qemu_debug_exit(0x11u);
+            }
+            expose_usable_physical_range(base, base + length);
+            serial_write_string("MSM_OS_X86_64_PMM_ENTRY_EXPOSED\\n");
         }
         entry_bytes += map->entry_size;
     }
