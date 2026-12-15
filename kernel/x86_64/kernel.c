@@ -70,9 +70,12 @@ static inline uint8_t inb(uint16_t port)
     return value;
 }
 
-static inline void qemu_debug_exit(uint32_t value)
+static __attribute__((noreturn)) void qemu_debug_exit(uint32_t value)
 {
     outl(0x00f4, value);
+    for (;;) {
+        __asm__ volatile ("cli; hlt");
+    }
 }
 
 static void serial_initialize(void)
