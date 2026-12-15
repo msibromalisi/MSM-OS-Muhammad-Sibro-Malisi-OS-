@@ -293,10 +293,12 @@ static void physical_memory_initialize(uint32_t information_address)
     }
     physical_pages_available = 0u;
     physical_pages_allocated = 0u;
+    serial_write_string("MSM_OS_X86_64_PMM_BITMAP_READY\n");
 
     const struct multiboot2_info *info =
         (const struct multiboot2_info *)(uintptr_t)information_address;
     const struct multiboot2_memory_map_tag *map = find_memory_map(info);
+    serial_write_string("MSM_OS_X86_64_PMM_MAP_FOUND\n");
     const uint8_t *entry_bytes = (const uint8_t *)map + sizeof(*map);
     const uint8_t *map_end = (const uint8_t *)map + map->size;
 
@@ -312,12 +314,15 @@ static void physical_memory_initialize(uint32_t information_address)
         entry_bytes += map->entry_size;
     }
 
+    serial_write_string("MSM_OS_X86_64_PMM_USABLE_RANGES_READY\n");
+
     /* Low memory, the loaded kernel/BSS, and Multiboot2 data are never free. */
     reserve_physical_range(0u, FIRST_ALLOCATABLE_ADDRESS);
     reserve_physical_range((uint64_t)(uintptr_t)__kernel_start,
                            (uint64_t)(uintptr_t)__kernel_end);
     reserve_physical_range(information_address,
                            (uint64_t)information_address + info->total_size);
+    serial_write_string("MSM_OS_X86_64_PMM_CORE_RESERVED\n");
 
     /* GRUB-loaded modules remain reserved until a module manager exists. */
     const uint8_t *cursor = (const uint8_t *)info + 8u;
@@ -338,6 +343,7 @@ static void physical_memory_initialize(uint32_t information_address)
         }
         cursor += ((uintptr_t)tag->size + 7u) & ~(uintptr_t)7u;
     }
+    serial_write_string("MSM_OS_X86_64_PMM_INIT_DONE\n");
 }
 
 static uint64_t physical_page_allocate(void)
