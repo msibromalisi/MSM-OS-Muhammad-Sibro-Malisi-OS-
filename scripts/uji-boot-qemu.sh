@@ -22,22 +22,24 @@ timeout --kill-after=2s 15s qemu-system-x86_64 \
   -serial "file:$LOG" \
   -no-reboot \
   -no-shutdown \
-  -device isa-debug-exit,iobase=0xf4,iosize=0x04 \
+  -device isa-debug-exit,iobase=0xf4,iosize=0x01 \
   -d guest_errors,cpu_reset \
   -D "$DEBUG"
 status=$?
 set -e
 
 cat "$LOG" 2>/dev/null || true
-if [ "$status" -ne 33 ]; then
-  echo "[GAGAL] QEMU exit code $status; diharapkan 33 dari isa-debug-exit."
+
+if ! grep -Fq "MSM_OS_X86_64_BOOT_OK" "$LOG"; then
+  echo "[GAGAL] Sentinel kernel tidak ditemukan (exit code $status)."
   tail -n 100 "$DEBUG" 2>/dev/null || true
   exit 1
 fi
 
-if ! grep -Fq "MSM_OS_X86_64_BOOT_OK" "$LOG"; then
-  echo "[GAGAL] Sentinel kernel tidak ditemukan pada serial log aktual."
+if [ "$status" -ne 33 ]; then
+  echo "[GAGAL] Sentinel tercapai, tetapi debug-exit mengembalikan kode $status; diharapkan 33."
+  tail -n 100 "$DEBUG" 2>/dev/null || true
   exit 1
 fi
 
-echo "[LULUS] Kernel MSM OS x86-64 mencapai sentinel boot pada QEMU."
+echo "[LULUS] Kernel MSM OS x86-64 mencapai sentinel dan debug-exit QEMU."

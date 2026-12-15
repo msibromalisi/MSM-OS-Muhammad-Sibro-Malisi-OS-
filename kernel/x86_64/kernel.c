@@ -13,10 +13,10 @@ static inline uint8_t inb(uint16_t port)
     return value;
 }
 
-static inline void qemu_debug_exit(uint32_t value)
+static inline void qemu_debug_exit(uint8_t value)
 {
-    /* Use an explicit immediate port so the QEMU debug-exit I/O is unambiguous. */
-    __asm__ volatile ("outl %0, $0xf4" : : "a"(value) : "memory");
+    /* The QEMU device is configured for a one-byte I/O access. */
+    outb(0x00f4, value);
 }
 
 static void serial_initialize(void)
