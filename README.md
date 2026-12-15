@@ -12,15 +12,17 @@ Sistem operasi independen dengan Bahasa MSM dan antarmuka berbahasa Indonesia.
 
 ## Status proyek
 
-**Status: Fondasi dan audit awal**
+**Status: kernel x86-64 eksperimental telah lulus smoke test boot QEMU dan pembuatan ISO pada CI.**
 
-Repositori sedang dalam tahap penataan fondasi dan audit terkontrol terhadap repositori sumber terdahulu. Kode belum dimigrasikan secara massal. Build kernel, boot QEMU, dan kesiapan ISO belum dinyatakan lulus pada repositori MSM OS ini.
+Bukti ini berlaku untuk bootstrap eksperimental, bukan kesiapan penggunaan harian atau instalasi pada perangkat fisik. Validasi memory map Multiboot2 sedang dikembangkan. Belum tersedia allocator, driver perangkat, GUI, installer, atau dukungan perangkat ARM64/mobile yang siap digunakan.
 
 ## Dokumentasi utama
 
 - [Audit awal repositori sumber](docs/01-AUDIT-REPOSITORI-SUMBER.md)
 - [Arsitektur target repositori](docs/02-ARSITEKTUR-REPOSITORI-MSM-OS.md)
 - [Gerbang validasi kernel dan rilis](docs/03-GERBANG-VALIDASI-DAN-RILIS.md)
+- [Bootstrap x86-64 eksperimental](docs/05-BOOTSTRAP-X86_64-EKSPERIMENTAL.md)
+- [Validasi memory map Multiboot2](docs/06-VALIDASI-MEMORY-MAP-MULTIBOOT2.md)
 
 ## Prinsip kontribusi
 
