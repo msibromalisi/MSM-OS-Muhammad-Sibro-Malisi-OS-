@@ -3,19 +3,20 @@
 
 static inline void outb(uint16_t port, uint8_t value)
 {
-    __asm__ volatile ("outb %0, %1" : : "a"(value), "Nd"(port));
+    __asm__ volatile ("outb %0, %1" : : "a"(value), "Nd"(port) : "memory");
 }
 
 static inline uint8_t inb(uint16_t port)
 {
     uint8_t value;
-    __asm__ volatile ("inb %1, %0" : "=a"(value) : "Nd"(port));
+    __asm__ volatile ("inb %1, %0" : "=a"(value) : "Nd"(port) : "memory");
     return value;
 }
 
-static inline void outl(uint16_t port, uint32_t value)
+static inline void qemu_debug_exit(uint32_t value)
 {
-    __asm__ volatile ("outl %0, %1" : : "a"(value), "Nd"(port));
+    /* Use an explicit immediate port so the QEMU debug-exit I/O is unambiguous. */
+    __asm__ volatile ("outl %0, $0xf4" : : "a"(value) : "memory");
 }
 
 static void serial_initialize(void)
@@ -57,10 +58,10 @@ void kernel_main(uint32_t multiboot_information_address)
 
     if (multiboot_information_address == 0u) {
         serial_write_string("MSM_OS_X86_64_BOOT_FAIL: peta informasi boot kosong.\n");
-        outl(0x00f4, 0x11u);
+        qemu_debug_exit(0x11u);
     } else {
         serial_write_string("MSM_OS_X86_64_BOOT_OK\n");
-        outl(0x00f4, 0x10u);
+        qemu_debug_exit(0x10u);
     }
 
     for (;;) {
