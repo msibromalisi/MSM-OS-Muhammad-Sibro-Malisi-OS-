@@ -1,0 +1,50 @@
+name: MSM OS — Validasi Boot x86-64
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-boot:
+    name: Build ELF64, ISO, and verify QEMU boot
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends             build-essential binutils grub-pc-bin grub-common xorriso mtools             qemu-system-x86
+
+      - name: Build kernel
+        run: make clean all
+
+      - name: Validate ELF and Multiboot2
+        run: make validate
+
+      - name: Build bootable ISO
+        run: make iso
+
+      - name: Boot QEMU and verify serial sentinel
+        run: make qemu
+
+      - name: Upload boot evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: msm-os-x86_64-boot-evidence
+          path: |
+            build/msm-kernel.elf
+            build/msm-os-x86_64.iso
+            build/qemu-serial.log
+            build/qemu-debug.log
+          if-no-files-found: ignore
+          retention-days: 14
