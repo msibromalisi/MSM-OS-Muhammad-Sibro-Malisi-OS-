@@ -21,7 +21,6 @@ timeout --kill-after=2s 15s qemu-system-x86_64 \
   -monitor none \
   -serial "file:$LOG" \
   -no-reboot \
-  -no-shutdown \
   -device isa-debug-exit,iobase=0xf4,iosize=0x04 \
   -d guest_errors,cpu_reset \
   -D "$DEBUG"

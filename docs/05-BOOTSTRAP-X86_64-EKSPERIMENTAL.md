@@ -12,11 +12,11 @@ Kernel native minimal ELF64 yang dimuat GRUB Multiboot2, berpindah ke long mode 
 6. Kernel menginisialisasi UART COM1 dan menulis `MSM_OS_X86_64_BOOT_OK`.
 7. Kernel melakukan akses I/O 32-bit (`outl`) ke port `0xF4`; QEMU dikonfigurasi `isa-debug-exit,iobase=0xf4,iosize=0x04`. Nilai `0x10` semestinya menghasilkan exit code 33.
 
-## Bukti CI terdahulu
-- Run `49674049009` dan `49674529545`: kompilasi ELF64, validasi ELF/Multiboot2, dan pembuatan ISO berhasil.
-- Run `49674529545` juga membuktikan kernel mencapai `kernel_main` melalui sentinel serial `MSM_OS_X86_64_BOOT_OK`.
-- Run tersebut tetap gagal pada tahap debug-exit: QEMU timeout dengan kode 124, bukan kode 33.
-- Perbaikan terbaru mencoba menyelaraskan operasi kernel dengan pola akses 32-bit yang lazim pada perangkat `isa-debug-exit`. Perubahan ini belum tervalidasi CI.
+## Bukti CI dan diagnosis
+- Run `49675284356` mengonfirmasi build ELF64, validasi ELF/Multiboot2, dan pembuatan ISO berhasil.
+- Serial QEMU menunjukkan `MSM_OS_X86_64_BOOT_OK`, tetapi proses berakhir karena timeout dengan kode 124, bukan kode 33.
+- Investigasi opsi QEMU menemukan bahwa `-no-shutdown` mencegah QEMU keluar saat guest meminta shutdown; emulator justru berhenti/pause. Perangkat `isa-debug-exit` mengirim permintaan shutdown berkode. Karena itu, opsi `-no-shutdown` dihapus dari smoke test.
+- Perbaikan ini merupakan hipotesis berbasis perilaku opsi QEMU dan menunggu verifikasi CI. Timeout tetap diperlakukan sebagai kegagalan.
 
 ## Perintah
 - `make clean all` — membangun ELF64.
@@ -31,4 +31,4 @@ Kernel native minimal ELF64 yang dimuat GRUB Multiboot2, berpindah ke long mode 
 - Belum ada UEFI native, secure boot, installer, atau pengujian perangkat fisik.
 
 ## Status
-**Eksperimental — kernel mencapai fungsi utama dan ISO berhasil dibuat di CI; debug-exit belum lulus.** Jangan digunakan sebagai sistem utama.
+**Eksperimental — kernel mencapai fungsi utama dan ISO berhasil dibuat di CI; mekanisme debug-exit menunggu uji ulang setelah penghapusan `-no-shutdown`.** Jangan digunakan sebagai sistem utama.
