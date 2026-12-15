@@ -39,7 +39,7 @@ validate: $(KERNEL_ELF)
 	readelf -l $(KERNEL_ELF)
 
 qemu: iso
-	./scripts/uji-boot-qemu.sh
+	bash scripts/uji-boot-qemu.sh
 
 clean:
 	rm -rf $(BUILD_DIR)
