@@ -4,8 +4,16 @@
 #define MULTIBOOT2_BOOT_MAGIC 0x36d76289u
 #define MULTIBOOT2_INFO_LIMIT 0x40000000u
 #define MULTIBOOT2_TAG_END 0u
+#define MULTIBOOT2_TAG_MODULE 3u
 #define MULTIBOOT2_TAG_MEMORY_MAP 6u
 #define MULTIBOOT2_MEMORY_AVAILABLE 1u
+
+#define PAGE_SIZE 4096u
+#define PAGE_SHIFT 12u
+#define PHYSICAL_LIMIT 0x40000000ull
+#define FIRST_ALLOCATABLE_ADDRESS 0x00100000ull
+#define PHYSICAL_PAGE_COUNT ((uint32_t)(PHYSICAL_LIMIT / PAGE_SIZE))
+#define BITMAP_BYTES (PHYSICAL_PAGE_COUNT / 8u)
 
 struct multiboot2_info {
     uint32_t total_size;
@@ -15,6 +23,13 @@ struct multiboot2_info {
 struct multiboot2_tag {
     uint32_t type;
     uint32_t size;
+};
+
+struct multiboot2_module_tag {
+    uint32_t type;
+    uint32_t size;
+    uint32_t start;
+    uint32_t end;
 };
 
 struct multiboot2_memory_map_tag {
@@ -30,6 +45,13 @@ struct multiboot2_memory_map_entry {
     uint32_t type;
     uint32_t reserved;
 };
+
+extern uint8_t __kernel_start[];
+extern uint8_t __kernel_end[];
+
+static uint8_t physical_page_bitmap[BITMAP_BYTES];
+static uint32_t physical_pages_available;
+static uint32_t physical_pages_allocated;
 
 static inline void outb(uint16_t port, uint8_t value)
 {
@@ -48,9 +70,12 @@ static inline uint8_t inb(uint16_t port)
     return value;
 }
 
-static inline void qemu_debug_exit(uint32_t value)
+static __attribute__((noreturn)) void qemu_debug_exit(uint32_t value)
 {
     outl(0x00f4, value);
+    for (;;) {
+        __asm__ volatile ("cli; hlt");
+    }
 }
 
 static void serial_initialize(void)
@@ -84,14 +109,10 @@ static void serial_write_string(const char *value)
     }
 }
 
-/*
- * Validate the complete Multiboot2 information block before trusting tags.
- * The current bootstrap maps only physical addresses below 1 GiB, so reject
- * any information block outside that mapped window.
- */
-static int multiboot2_memory_map_valid(uint32_t information_address)
+static int multiboot2_information_valid(uint32_t information_address)
 {
-    if (information_address < sizeof(struct multiboot2_info) ||
+    if ((information_address & 7u) != 0u ||
+        information_address < sizeof(struct multiboot2_info) ||
         information_address >= MULTIBOOT2_INFO_LIMIT) {
         return 0;
     }
@@ -100,6 +121,7 @@ static int multiboot2_memory_map_valid(uint32_t information_address)
         (const struct multiboot2_info *)(uintptr_t)information_address;
 
     if (info->total_size < 16u ||
+        (info->total_size & 7u) != 0u ||
         info->total_size > MULTIBOOT2_INFO_LIMIT - information_address) {
         return 0;
     }
@@ -121,7 +143,7 @@ static int multiboot2_memory_map_valid(uint32_t information_address)
         }
 
         if (tag->type == MULTIBOOT2_TAG_END) {
-            if (tag->size != 8u) {
+            if (tag->size != 8u || remaining != 8u) {
                 return 0;
             }
             end_tag_seen = 1;
@@ -155,7 +177,6 @@ static int multiboot2_memory_map_valid(uint32_t information_address)
                 if (entry->length > UINT64_MAX - entry->base_address) {
                     return 0;
                 }
-
                 if (entry->type == MULTIBOOT2_MEMORY_AVAILABLE &&
                     entry->length != 0u) {
                     ++usable_entries;
@@ -164,7 +185,8 @@ static int multiboot2_memory_map_valid(uint32_t information_address)
             }
         }
 
-        const uintptr_t aligned_size = ((uintptr_t)tag->size + 7u) & ~(uintptr_t)7u;
+        const uintptr_t aligned_size =
+            ((uintptr_t)tag->size + 7u) & ~(uintptr_t)7u;
         if (aligned_size > remaining) {
             return 0;
         }
@@ -174,20 +196,211 @@ static int multiboot2_memory_map_valid(uint32_t information_address)
     return end_tag_seen && memory_map_seen && usable_entries != 0u;
 }
 
+static int page_is_allocated(uint32_t page_index)
+{
+    return (physical_page_bitmap[page_index >> 3u] &
+            (uint8_t)(1u << (page_index & 7u))) != 0u;
+}
+
+static void mark_page_allocated(uint32_t page_index)
+{
+    const uint8_t mask = (uint8_t)(1u << (page_index & 7u));
+    uint8_t *slot = &physical_page_bitmap[page_index >> 3u];
+
+    if ((*slot & mask) == 0u) {
+        *slot |= mask;
+        if (physical_pages_available != 0u) {
+            --physical_pages_available;
+        }
+    }
+}
+
+static void mark_page_available(uint32_t page_index)
+{
+    const uint8_t mask = (uint8_t)(1u << (page_index & 7u));
+    uint8_t *slot = &physical_page_bitmap[page_index >> 3u];
+
+    if ((*slot & mask) != 0u) {
+        *slot &= (uint8_t)~mask;
+        ++physical_pages_available;
+    }
+}
+
+/* Reserve every page touched by [start, end), including partial pages. */
+static void reserve_physical_range(uint64_t start, uint64_t end)
+{
+    if (end <= start || start >= PHYSICAL_LIMIT) {
+        return;
+    }
+    if (end > PHYSICAL_LIMIT) {
+        end = PHYSICAL_LIMIT;
+    }
+
+    const uint64_t first_page = start >> PAGE_SHIFT;
+    const uint64_t end_page = (end + PAGE_SIZE - 1u) >> PAGE_SHIFT;
+
+    for (uint64_t page = first_page; page < end_page; ++page) {
+        mark_page_allocated((uint32_t)page);
+    }
+}
+
+/* Only complete pages inside usable RAM ranges become allocatable. */
+static void expose_usable_physical_range(uint64_t start, uint64_t end)
+{
+    if (end <= FIRST_ALLOCATABLE_ADDRESS ||
+        start >= PHYSICAL_LIMIT) {
+        return;
+    }
+    if (start < FIRST_ALLOCATABLE_ADDRESS) {
+        start = FIRST_ALLOCATABLE_ADDRESS;
+    }
+    if (end > PHYSICAL_LIMIT) {
+        end = PHYSICAL_LIMIT;
+    }
+
+    start = (start + PAGE_SIZE - 1u) & ~((uint64_t)PAGE_SIZE - 1u);
+    end &= ~((uint64_t)PAGE_SIZE - 1u);
+
+    for (uint64_t address = start; address < end; address += PAGE_SIZE) {
+        mark_page_available((uint32_t)(address >> PAGE_SHIFT));
+    }
+}
+
+static const struct multiboot2_memory_map_tag *
+find_memory_map(const struct multiboot2_info *info)
+{
+    const uint8_t *cursor = (const uint8_t *)info + 8u;
+    const uint8_t *end = (const uint8_t *)info + info->total_size;
+
+    while (cursor + sizeof(struct multiboot2_tag) <= end) {
+        const struct multiboot2_tag *tag =
+            (const struct multiboot2_tag *)(const void *)cursor;
+        if (tag->type == MULTIBOOT2_TAG_END) {
+            return (const struct multiboot2_memory_map_tag *)0;
+        }
+        if (tag->type == MULTIBOOT2_TAG_MEMORY_MAP) {
+            return (const struct multiboot2_memory_map_tag *)(const void *)tag;
+        }
+        cursor += ((uintptr_t)tag->size + 7u) & ~(uintptr_t)7u;
+    }
+    return (const struct multiboot2_memory_map_tag *)0;
+}
+
+static void physical_memory_initialize(uint32_t information_address)
+{
+    for (uint32_t i = 0u; i < BITMAP_BYTES; ++i) {
+        physical_page_bitmap[i] = 0xffu;
+    }
+    physical_pages_available = 0u;
+    physical_pages_allocated = 0u;
+    serial_write_string("MSM_OS_X86_64_PMM_BITMAP_READY\n");
+
+    const struct multiboot2_info *info =
+        (const struct multiboot2_info *)(uintptr_t)information_address;
+    const struct multiboot2_memory_map_tag *map = find_memory_map(info);
+    serial_write_string("MSM_OS_X86_64_PMM_MAP_FOUND\n");
+    const uint8_t *entry_bytes = (const uint8_t *)map + sizeof(*map);
+    const uint8_t *map_end = (const uint8_t *)map + map->size;
+
+    while (entry_bytes < map_end) {
+        const struct multiboot2_memory_map_entry *entry =
+            (const struct multiboot2_memory_map_entry *)(const void *)entry_bytes;
+
+        if (entry->type == MULTIBOOT2_MEMORY_AVAILABLE &&
+            entry->length != 0u) {
+            expose_usable_physical_range(
+                entry->base_address, entry->base_address + entry->length);
+        }
+        entry_bytes += map->entry_size;
+    }
+
+    serial_write_string("MSM_OS_X86_64_PMM_USABLE_RANGES_READY\n");
+
+    /* Low memory, the loaded kernel/BSS, and Multiboot2 data are never free. */
+    reserve_physical_range(0u, FIRST_ALLOCATABLE_ADDRESS);
+    reserve_physical_range((uint64_t)(uintptr_t)__kernel_start,
+                           (uint64_t)(uintptr_t)__kernel_end);
+    reserve_physical_range(information_address,
+                           (uint64_t)information_address + info->total_size);
+    serial_write_string("MSM_OS_X86_64_PMM_CORE_RESERVED\n");
+
+    /* GRUB-loaded modules remain reserved until a module manager exists. */
+    const uint8_t *cursor = (const uint8_t *)info + 8u;
+    const uint8_t *end = (const uint8_t *)info + info->total_size;
+    while (cursor + sizeof(struct multiboot2_tag) <= end) {
+        const struct multiboot2_tag *tag =
+            (const struct multiboot2_tag *)(const void *)cursor;
+        if (tag->type == MULTIBOOT2_TAG_END) {
+            break;
+        }
+        if (tag->type == MULTIBOOT2_TAG_MODULE &&
+            tag->size >= sizeof(struct multiboot2_module_tag)) {
+            const struct multiboot2_module_tag *module =
+                (const struct multiboot2_module_tag *)(const void *)tag;
+            if (module->end >= module->start) {
+                reserve_physical_range(module->start, module->end);
+            }
+        }
+        cursor += ((uintptr_t)tag->size + 7u) & ~(uintptr_t)7u;
+    }
+    serial_write_string("MSM_OS_X86_64_PMM_INIT_DONE\n");
+}
+
+static uint64_t physical_page_allocate(void)
+{
+    for (uint32_t page = 0u;
+         page < PHYSICAL_PAGE_COUNT;
+         ++page) {
+        if (!page_is_allocated(page)) {
+            mark_page_allocated(page);
+            ++physical_pages_allocated;
+            return (uint64_t)page << PAGE_SHIFT;
+        }
+    }
+    return 0u;
+}
+
 __attribute__((noreturn))
 void kernel_main(uint32_t multiboot_information_address)
 {
     serial_initialize();
     serial_write_string("MSM OS x86-64: kernel native aktif.\n");
+    serial_write_string("MSM_OS_X86_64_MB2_VALIDATE_BEGIN\n");
 
-    if (multiboot2_memory_map_valid(multiboot_information_address)) {
-        serial_write_string("MSM_OS_X86_64_MEMORY_MAP_OK\n");
-        serial_write_string("MSM_OS_X86_64_BOOT_OK\n");
-        qemu_debug_exit(0x10u);
+    if (!multiboot2_information_valid(multiboot_information_address)) {
+        serial_write_string("MSM_OS_X86_64_MEMORY_MAP_FAIL\n");
+        qemu_debug_exit(0x11u);
+        for (;;) {
+            __asm__ volatile ("cli; hlt");
+        }
     }
 
-    serial_write_string("MSM_OS_X86_64_MEMORY_MAP_FAIL\n");
-    qemu_debug_exit(0x11u);
+    serial_write_string("MSM_OS_X86_64_MEMORY_MAP_OK\n");
+    serial_write_string("MSM_OS_X86_64_PMM_INIT_BEGIN\n");
+    physical_memory_initialize(multiboot_information_address);
+    serial_write_string("MSM_OS_X86_64_PMM_INIT_DONE\n");
+
+    const uint64_t page_a = physical_page_allocate();
+    const uint64_t page_b = physical_page_allocate();
+    const uint64_t page_c = physical_page_allocate();
+
+    if (page_a == 0u || page_b == 0u || page_c == 0u ||
+        page_a == page_b || page_a == page_c || page_b == page_c ||
+        (page_a & (PAGE_SIZE - 1u)) != 0u ||
+        (page_b & (PAGE_SIZE - 1u)) != 0u ||
+        (page_c & (PAGE_SIZE - 1u)) != 0u) {
+        serial_write_string("MSM_OS_X86_64_PMM_FAIL\n");
+        qemu_debug_exit(0x11u);
+        for (;;) {
+            __asm__ volatile ("cli; hlt");
+        }
+    }
+
+    (void)physical_pages_allocated;
+    (void)physical_pages_available;
+    serial_write_string("MSM_OS_X86_64_PMM_OK\n");
+    serial_write_string("MSM_OS_X86_64_BOOT_OK\n");
+    qemu_debug_exit(0x10u);
 
     for (;;) {
         __asm__ volatile ("cli; hlt");
