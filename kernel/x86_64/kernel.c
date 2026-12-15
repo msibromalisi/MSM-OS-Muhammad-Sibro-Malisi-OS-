@@ -259,12 +259,25 @@ static void expose_usable_physical_range(uint64_t start, uint64_t end)
         end = PHYSICAL_LIMIT;
     }
 
+    serial_write_string("MSM_OS_X86_64_PMM_EXPOSE_CLAMPED\\n");
     start = (start + PAGE_SIZE - 1u) & ~((uint64_t)PAGE_SIZE - 1u);
     end &= ~((uint64_t)PAGE_SIZE - 1u);
+    serial_write_string("MSM_OS_X86_64_PMM_EXPOSE_ALIGNED\\n");
 
+    uint32_t exposed = 0u;
     for (uint64_t address = start; address < end; address += PAGE_SIZE) {
-        mark_page_available((uint32_t)(address >> PAGE_SHIFT));
+        const uint64_t page_index = address >> PAGE_SHIFT;
+        if (page_index >= PHYSICAL_PAGE_COUNT) {
+            serial_write_string("MSM_OS_X86_64_PMM_EXPOSE_INDEX_FAIL\\n");
+            qemu_debug_exit(0x11u);
+        }
+        mark_page_available((uint32_t)page_index);
+        ++exposed;
+        if ((exposed & 0x3fffu) == 0u) {
+            serial_write_string("MSM_OS_X86_64_PMM_EXPOSE_PROGRESS\\n");
+        }
     }
+    serial_write_string("MSM_OS_X86_64_PMM_EXPOSE_LOOP_DONE\\n");
 }
 
 static const struct multiboot2_memory_map_tag *
