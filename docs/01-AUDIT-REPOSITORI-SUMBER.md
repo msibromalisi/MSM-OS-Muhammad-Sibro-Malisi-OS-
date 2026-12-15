@@ -125,3 +125,8 @@ Isi `package.json` pada commit sumber yang dipatok memperlihatkan koma setelah e
 3. Pisahkan generator host TypeScript, byte kode mesin yang dihasilkan, HAL model, dan kernel yang benar-benar berjalan di QEMU/perangkat.
 4. Validasi bahwa byte yang dihasilkan encoder benar-benar instruksi yang benar, entry point konsisten, Multiboot2 header dapat ditemukan GRUB, dan seluruh sentinel datang dari serial log QEMU aktual.
 5. Setelah jalur x86-64 teruji, barulah rancang migrasi ARM64 native secara terpisah.
+
+
+### Catatan tambahan pada skrip QEMU
+
+`scripts/run-phase50-qemu.sh` pada sumber lama memiliki cabang yang mengembalikan exit code 0 bila `qemu-system-x86_64` tidak tersedia, dengan status teks `NOT EXECUTED / SIMULATION_ONLY`. Ini berguna untuk membedakan host tanpa QEMU, tetapi berbahaya bila pemanggil CI hanya menilai exit code. Pipeline sertifikasi wajib memastikan QEMU terpasang dan harus gagal jika pengujian yang diwajibkan tidak dieksekusi. Status `CI_READY` bukan status `QEMU_PASS`.
