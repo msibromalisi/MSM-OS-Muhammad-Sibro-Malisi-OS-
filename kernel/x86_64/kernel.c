@@ -80,6 +80,20 @@ static int virtual_address_is_page_aligned(uint64_t address)
     return (address & ((uint64_t)PAGE_SIZE - 1u)) == 0u;
 }
 
+/*
+ * Validate a non-empty byte range without overflow or crossing the 48-bit
+ * canonical-address hole. This is a prerequisite for future map/unmap APIs.
+ */
+static int virtual_address_range_is_canonical(uint64_t address, uint64_t length)
+{
+    if (length == 0u || !virtual_address_is_canonical(address)) return 0;
+    const uint64_t span = length - 1u;
+    if (span > UINT64_MAX - address) return 0;
+    const uint64_t last = address + span;
+    if (!virtual_address_is_canonical(last)) return 0;
+    return ((address >> 47u) & 1u) == ((last >> 47u) & 1u);
+}
+
 static int virtual_memory_address_validation_test(void)
 {
     return virtual_address_is_canonical(0x0000000000000000ull) &&
@@ -90,7 +104,14 @@ static int virtual_memory_address_validation_test(void)
            !virtual_address_is_canonical(0xffff7fffffffffffull) &&
            virtual_address_is_page_aligned(0x0000000000001000ull) &&
            virtual_address_is_page_aligned(0xffff800000001000ull) &&
-           !virtual_address_is_page_aligned(0x0000000000001001ull);
+           !virtual_address_is_page_aligned(0x0000000000001001ull) &&
+           virtual_address_range_is_canonical(0x00007fffffffffffull, 1u) &&
+           virtual_address_range_is_canonical(0xffffffffffffffffull, 1u) &&
+           virtual_address_range_is_canonical(0x0000000000001000ull, PAGE_SIZE) &&
+           !virtual_address_range_is_canonical(0x0000000000001000ull, 0u) &&
+           !virtual_address_range_is_canonical(0x00007ffffffffffeull, 3u) &&
+           !virtual_address_range_is_canonical(0xffffffffffffffffull, 2u) &&
+           !virtual_address_range_is_canonical(0x0000000000000000ull, UINT64_MAX);
 }
 
 /* Supported 4 KiB leaf-entry bits for the current x86-64 baseline. */
