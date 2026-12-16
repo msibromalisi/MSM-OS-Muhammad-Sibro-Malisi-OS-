@@ -1104,6 +1104,7 @@ static int page_table_detached_4k_translation_validation_test(void)
     const uint32_t i1 = (uint32_t)((virtual_address >> 12u) & 0x1ffu);
     uint64_t leaf = 0u;
     uint64_t translated = 0xfeedfacefeedfaceull;
+    uint64_t effective_flags = 0xfeedfacefeedfaceull;
 
     if (root == 0u || pdpt == 0u || pd == 0u || pt == 0u || data == 0u ||
         !page_table_leaf_entry_build(data, PAGE_ENTRY_PRESENT | PAGE_ENTRY_WRITABLE, &leaf))
@@ -1149,6 +1150,27 @@ static int page_table_detached_4k_translation_validation_test(void)
     if (page_table_translate_from_root(root, virtual_address, &translated) != 1 ||
         translated != data + (virtual_address & 0xfffull))
         return 0;
+
+    /* Effective permissions are the intersection of all present levels. */
+    effective_flags = 0xfeedfacefeedfaceull;
+    if (page_table_translate_access_from_root(root, virtual_address, &translated,
+                                              &effective_flags) != 1 ||
+        effective_flags != PAGE_ENTRY_PRESENT) return 0;
+    root_table[i4] &= ~PAGE_ENTRY_WRITABLE;
+    effective_flags = 0xfeedfacefeedfaceull;
+    if (page_table_translate_access_from_root(root, virtual_address, &translated,
+                                              &effective_flags) != 1 ||
+        effective_flags != PAGE_ENTRY_PRESENT) return 0;
+    root_table[i4] |= PAGE_ENTRY_WRITABLE;
+
+    /* A non-present leaf preserves both caller-owned output values. */
+    effective_flags = 0xfeedfacefeedfaceull;
+    leaf_table[i1] = 0u;
+    translated = 0xfeedfacefeedfaceull;
+    if (page_table_translate_access_from_root(root, virtual_address, &translated,
+                                              &effective_flags) != 0 ||
+        translated != 0xfeedfacefeedfaceull ||
+        effective_flags != 0xfeedfacefeedfaceull) return 0;
 
     /* A non-present 4 KiB leaf must preserve the caller's output sentinel. */
     leaf_table[i1] = 0u;
