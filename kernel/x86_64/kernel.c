@@ -56,6 +56,10 @@ static uint8_t physical_page_owned_bitmap[BITMAP_BYTES];
 static uint8_t page_table_page_bitmap[BITMAP_BYTES];
 /* A child page may have one parent in the detached hierarchy API. */
 static uint8_t page_table_page_referenced_bitmap[BITMAP_BYTES];
+/* Exact detached parent identity: parent page index + 1 (zero means none). */
+static uint32_t page_table_parent_page_plus_one[PHYSICAL_PAGE_COUNT];
+/* Exact slot owned by the parent; meaningful only when parent_page_plus_one != 0. */
+static uint16_t page_table_parent_slot[PHYSICAL_PAGE_COUNT];
 static uint32_t physical_pages_available;
 static uint32_t physical_pages_allocated;
 static uint32_t physical_page_allocation_hint;
@@ -469,6 +473,14 @@ static void page_table_page_clear_referenced(uint32_t page_index)
     page_table_page_referenced_bitmap[page_index >> 3u] &= (uint8_t)~(uint8_t)(1u << (page_index & 7u));
 }
 
+static int page_table_parent_relation_matches(uint32_t child_page,
+                                              uint32_t parent_page,
+                                              uint32_t slot)
+{
+    return page_table_parent_page_plus_one[child_page] == parent_page + 1u &&
+           page_table_parent_slot[child_page] == (uint16_t)slot;
+}
+
 static int page_is_owned(uint32_t page_index)
 {
     return (physical_page_owned_bitmap[page_index >> 3u] & (uint8_t)(1u << (page_index & 7u))) != 0u;
@@ -597,6 +609,10 @@ static void physical_memory_initialize(uint32_t information_address)
         physical_page_owned_bitmap[i] = 0u;
         page_table_page_bitmap[i] = 0u;
         page_table_page_referenced_bitmap[i] = 0u;
+    }
+    for (uint32_t page = 0u; page < PHYSICAL_PAGE_COUNT; ++page) {
+        page_table_parent_page_plus_one[page] = 0u;
+        page_table_parent_slot[page] = 0u;
     }
     physical_pages_available = 0u;
     physical_pages_allocated = 0u;
@@ -847,6 +863,8 @@ static int page_table_detached_link_child(uint64_t parent_physical,
     volatile uint64_t *parent = (volatile uint64_t *)(uintptr_t)parent_physical;
     if (parent[index] != 0u) return 0;
     parent[index] = (child_physical & PAGE_ENTRY_ADDRESS_MASK) | flags;
+    page_table_parent_page_plus_one[child_page] = parent_page + 1u;
+    page_table_parent_slot[child_page] = (uint16_t)index;
     page_table_page_set_referenced(child_page);
     return 1;
 }
@@ -870,6 +888,7 @@ static int page_table_detached_unlink_child(uint64_t parent_physical,
     if (!page_table_page_is_registered(parent_page) ||
         !page_table_page_is_registered(child_page) ||
         !page_table_page_is_referenced(child_page) ||
+        !page_table_parent_relation_matches(child_page, parent_page, index) ||
         !page_is_owned(parent_page) || !page_is_allocated(parent_page) ||
         !page_is_owned(child_page) || !page_is_allocated(child_page))
         return 0;
@@ -881,6 +900,8 @@ static int page_table_detached_unlink_child(uint64_t parent_physical,
         return 0;
 
     parent[index] = 0u;
+    page_table_parent_page_plus_one[child_page] = 0u;
+    page_table_parent_slot[child_page] = 0u;
     page_table_page_clear_referenced(child_page);
     return 1;
 }
@@ -890,16 +911,19 @@ static int page_table_page_allocator_validation_test(void)
     const uint32_t allocated_before = physical_pages_allocated;
     const uint64_t first = page_table_page_allocate();
     const uint64_t second = page_table_page_allocate();
+    const uint64_t third = page_table_page_allocate();
 
-    if (first == 0u || second == 0u || first == second ||
+    if (first == 0u || second == 0u || third == 0u || first == second ||
+        first == third || second == third ||
         (first & ((uint64_t)PAGE_SIZE - 1u)) != 0u ||
         (second & ((uint64_t)PAGE_SIZE - 1u)) != 0u ||
-        physical_pages_allocated != allocated_before + 2u) return 0;
+        physical_pages_allocated != allocated_before + 3u) return 0;
 
     volatile uint64_t *a = (volatile uint64_t *)(uintptr_t)first;
     volatile uint64_t *b = (volatile uint64_t *)(uintptr_t)second;
+    volatile uint64_t *c = (volatile uint64_t *)(uintptr_t)third;
     for (uint32_t i = 0u; i < 512u; ++i) {
-        if (a[i] != 0u || b[i] != 0u) return 0;
+        if (a[i] != 0u || b[i] != 0u || c[i] != 0u) return 0;
     }
 
     /* A regular PMM allocation must not be zeroed or freed as a page-table page. */
@@ -920,10 +944,18 @@ static int page_table_page_allocator_validation_test(void)
         page_table_detached_link_child(second, 1u, first, PAGE_ENTRY_PRESENT) ||
         page_table_detached_link_child(first, 512u, second, PAGE_ENTRY_PRESENT) ||
         page_table_detached_link_child(first, 8u, ordinary_physical, PAGE_ENTRY_PRESENT) ||
-        page_table_detached_unlink_child(first, 8u, second) ||
+        page_table_detached_unlink_child(first, 8u, second)) return 0;
+
+    /* A forged duplicate entry in another parent must not steal the child's relation. */
+    c[9] = a[7];
+    if (page_table_detached_unlink_child(third, 9u, second) || c[9] != a[7]) return 0;
+    c[9] = 0u;
+    if (page_table_detached_unlink_child(first, 8u, second) ||
         !page_table_detached_unlink_child(first, 7u, second) ||
         page_table_detached_unlink_child(first, 7u, second) ||
         !page_table_page_release(second)) return 0;
+
+    if (!page_table_page_release(third)) return 0;
 
     ordinary[0] = ordinary_pattern;
     if (ordinary[0] != ordinary_pattern ||
