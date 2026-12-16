@@ -854,11 +854,41 @@ static int page_table_detached_link_child(uint64_t parent_physical,
     const uint32_t child_page = (uint32_t)(child_physical >> PAGE_SHIFT);
     if (!page_table_page_is_registered(parent_page) ||
         !page_table_page_is_registered(child_page) ||
-        page_table_page_is_referenced(parent_page) ||
         page_table_page_is_referenced(child_page) ||
         !page_is_owned(parent_page) || !page_is_allocated(parent_page) ||
         !page_is_owned(child_page) || !page_is_allocated(child_page))
         return 0;
+
+    /*
+     * Walk the proposed parent's ancestry. Reject a cycle and fail closed if
+     * any recorded edge is stale, malformed, or no longer points at its child.
+     */
+    uint32_t ancestor_page = parent_page;
+    for (uint32_t depth = 0u; depth < PHYSICAL_PAGE_COUNT; ++depth) {
+        if (ancestor_page == child_page) return 0;
+        const uint32_t ancestor_parent_plus_one =
+            page_table_parent_page_plus_one[ancestor_page];
+        if (ancestor_parent_plus_one == 0u) break;
+
+        const uint32_t recorded_parent = ancestor_parent_plus_one - 1u;
+        const uint32_t recorded_slot = page_table_parent_slot[ancestor_page];
+        if (recorded_parent >= PHYSICAL_PAGE_COUNT || recorded_slot >= 512u ||
+            !page_table_page_is_registered(recorded_parent) ||
+            !page_is_owned(recorded_parent) || !page_is_allocated(recorded_parent))
+            return 0;
+
+        const uint64_t recorded_parent_physical =
+            (uint64_t)recorded_parent << PAGE_SHIFT;
+        volatile uint64_t *recorded_parent_table =
+            (volatile uint64_t *)(uintptr_t)recorded_parent_physical;
+        const uint64_t recorded_entry = recorded_parent_table[recorded_slot];
+        const uint64_t ancestor_physical = (uint64_t)ancestor_page << PAGE_SHIFT;
+        if ((recorded_entry & PAGE_ENTRY_PRESENT) == 0u ||
+            (recorded_entry & PAGE_ENTRY_ADDRESS_MASK) != ancestor_physical)
+            return 0;
+        ancestor_page = recorded_parent;
+        if (depth + 1u == PHYSICAL_PAGE_COUNT) return 0;
+    }
 
     volatile uint64_t *parent = (volatile uint64_t *)(uintptr_t)parent_physical;
     if (parent[index] != 0u) return 0;
@@ -898,6 +928,12 @@ static int page_table_detached_unlink_child(uint64_t parent_physical,
     if ((entry & PAGE_ENTRY_PRESENT) == 0u ||
         (entry & PAGE_ENTRY_ADDRESS_MASK) != child_physical)
         return 0;
+
+    /* Never orphan a subtree: a child must be empty before detaching it. */
+    volatile uint64_t *child = (volatile uint64_t *)(uintptr_t)child_physical;
+    for (uint32_t child_index = 0u; child_index < 512u; ++child_index) {
+        if (child[child_index] != 0u) return 0;
+    }
 
     parent[index] = 0u;
     page_table_parent_page_plus_one[child_page] = 0u;
@@ -946,16 +982,23 @@ static int page_table_page_allocator_validation_test(void)
         page_table_detached_link_child(first, 8u, ordinary_physical, PAGE_ENTRY_PRESENT) ||
         page_table_detached_unlink_child(first, 8u, second)) return 0;
 
+    /* Build a real three-level detached hierarchy and reject an ancestor cycle. */
+    if (!page_table_detached_link_child(second, 3u, third, PAGE_ENTRY_PRESENT) ||
+        page_table_detached_link_child(third, 4u, first, PAGE_ENTRY_PRESENT) ||
+        page_table_detached_unlink_child(first, 7u, second) ||
+        page_table_page_release(second) || page_table_page_release(third)) return 0;
+
     /* A forged duplicate entry in another parent must not steal the child's relation. */
     c[9] = a[7];
     if (page_table_detached_unlink_child(third, 9u, second) || c[9] != a[7]) return 0;
     c[9] = 0u;
-    if (page_table_detached_unlink_child(first, 8u, second) ||
+    if (page_table_detached_unlink_child(first, 7u, second) ||
+        !page_table_detached_unlink_child(second, 3u, third) ||
+        page_table_detached_unlink_child(second, 3u, third) ||
+        !page_table_page_release(third) ||
         !page_table_detached_unlink_child(first, 7u, second) ||
         page_table_detached_unlink_child(first, 7u, second) ||
         !page_table_page_release(second)) return 0;
-
-    if (!page_table_page_release(third)) return 0;
 
     ordinary[0] = ordinary_pattern;
     if (ordinary[0] != ordinary_pattern ||
