@@ -16,7 +16,7 @@ Sistem operasi independen dengan Bahasa MSM dan antarmuka berbahasa Indonesia.
 
 Kernel juga memasang IDT dasar untuk exception invalid-opcode, double-fault, general-protection, dan page-fault. Fondasi VMM memvalidasi alamat virtual canonical 48-bit, membangun entry leaf 4 KiB, dan melakukan page-table walk read-only terhadap identity map bootstrap (termasuk leaf 2 MiB). Mapping aktif, alokasi tabel, dan perubahan CR3/TLB belum diimplementasikan.
 
-Physical page allocator eksperimental menggunakan bitmap statis untuk rentang fisik 0–1 GiB yang dipetakan saat bootstrap. Halaman hanya dibuka dari entri RAM tersedia, kemudian wilayah rendah, image kernel/BSS, blok informasi Multiboot2, dan modul bootloader dicadangkan. Tiga alokasi halaman diuji saat boot.
+Physical page allocator eksperimental menggunakan bitmap statis untuk rentang fisik 0–1 GiB yang dipetakan saat bootstrap. Halaman hanya dibuka dari entri RAM tersedia, kemudian wilayah rendah, image kernel/BSS, blok informasi Multiboot2, dan modul bootloader dicadangkan. Tiga alokasi halaman, pelepasan terkontrol, penolakan double-free, dan penolakan pelepasan halaman reserved diuji saat boot. Bitmap kepemilikan terpisah menjaga agar halaman kernel/boot tidak dapat dilepas melalui API allocator.
 
 Bukti ini bukan kesiapan penggunaan harian atau instalasi pada perangkat fisik. Belum tersedia virtual memory manager lengkap (page-table create/map/unmap dan address-space management), heap, scheduler, driver perangkat, GUI, installer, atau dukungan ARM64/mobile yang siap digunakan.
 
