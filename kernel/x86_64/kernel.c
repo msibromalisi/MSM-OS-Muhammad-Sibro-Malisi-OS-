@@ -483,6 +483,32 @@ static void physical_memory_initialize(uint32_t information_address)
 }
 
 /*
+ * Recount free bitmap entries and verify allocator metadata.
+ * This is intentionally a diagnostic scan: it runs during the boot smoke test,
+ * not on the allocation fast path.
+ */
+static int physical_memory_accounting_valid(void)
+{
+    uint32_t free_pages = 0u;
+
+    for (uint32_t page = 0u; page < PHYSICAL_PAGE_COUNT; ++page) {
+        if (!page_is_allocated(page)) {
+            if (page < (uint32_t)(FIRST_ALLOCATABLE_ADDRESS >> PAGE_SHIFT)) {
+                return 0;
+            }
+            ++free_pages;
+        }
+    }
+
+    const uint32_t first_allocatable_page =
+        (uint32_t)(FIRST_ALLOCATABLE_ADDRESS >> PAGE_SHIFT);
+
+    return free_pages == physical_pages_available &&
+           physical_page_allocation_hint >= first_allocatable_page &&
+           physical_page_allocation_hint < PHYSICAL_PAGE_COUNT;
+}
+
+/*
  * Find a free page in [first_page, end_page). The caller supplies a bounded
  * range; PHYSICAL_PAGE_COUNT is also used as the not-found sentinel.
  */
@@ -575,7 +601,8 @@ void kernel_main(uint32_t multiboot_information_address)
         (page_b & (PAGE_SIZE - 1u)) != 0u ||
         (page_c & (PAGE_SIZE - 1u)) != 0u ||
         physical_pages_allocated != 3u ||
-        physical_pages_available == 0u) {
+        physical_pages_available == 0u ||
+        !physical_memory_accounting_valid()) {
         serial_write_string("MSM_OS_X86_64_PMM_FAIL\n");
         qemu_debug_exit(0x11u);
         for (;;) {
@@ -583,6 +610,7 @@ void kernel_main(uint32_t multiboot_information_address)
         }
     }
 
+    serial_write_string("MSM_OS_X86_64_PMM_ACCOUNTING_OK\n");
     serial_write_string("MSM_OS_X86_64_PMM_OK\n");
     serial_write_string("MSM_OS_X86_64_BOOT_OK\n");
     qemu_debug_exit(0x10u);
