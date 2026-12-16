@@ -610,6 +610,7 @@ void kernel_main(uint32_t multiboot_information_address)
         }
     }
 
+    serial_write_string("MSM_OS_X86_64_PMM_ACCOUNTING_OK\n");
     serial_write_string("MSM_OS_X86_64_PMM_OK\n");
     serial_write_string("MSM_OS_X86_64_BOOT_OK\n");
     qemu_debug_exit(0x10u);
