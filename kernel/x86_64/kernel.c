@@ -54,6 +54,8 @@ static uint8_t physical_page_bitmap[BITMAP_BYTES];
 static uint8_t physical_page_owned_bitmap[BITMAP_BYTES];
 /* Separate type registry: only pages created by the page-table allocator may be released through its API. */
 static uint8_t page_table_page_bitmap[BITMAP_BYTES];
+/* A child page may have one parent in the detached hierarchy API. */
+static uint8_t page_table_page_referenced_bitmap[BITMAP_BYTES];
 static uint32_t physical_pages_available;
 static uint32_t physical_pages_allocated;
 static uint32_t physical_page_allocation_hint;
@@ -452,6 +454,21 @@ static void page_table_page_unregister(uint32_t page_index)
     page_table_page_bitmap[page_index >> 3u] &= (uint8_t)~(uint8_t)(1u << (page_index & 7u));
 }
 
+static int page_table_page_is_referenced(uint32_t page_index)
+{
+    return (page_table_page_referenced_bitmap[page_index >> 3u] & (uint8_t)(1u << (page_index & 7u))) != 0u;
+}
+
+static void page_table_page_set_referenced(uint32_t page_index)
+{
+    page_table_page_referenced_bitmap[page_index >> 3u] |= (uint8_t)(1u << (page_index & 7u));
+}
+
+static void page_table_page_clear_referenced(uint32_t page_index)
+{
+    page_table_page_referenced_bitmap[page_index >> 3u] &= (uint8_t)~(uint8_t)(1u << (page_index & 7u));
+}
+
 static int page_is_owned(uint32_t page_index)
 {
     return (physical_page_owned_bitmap[page_index >> 3u] & (uint8_t)(1u << (page_index & 7u))) != 0u;
@@ -579,6 +596,7 @@ static void physical_memory_initialize(uint32_t information_address)
         physical_page_bitmap[i] = 0xffu;
         physical_page_owned_bitmap[i] = 0u;
         page_table_page_bitmap[i] = 0u;
+        page_table_page_referenced_bitmap[i] = 0u;
     }
     physical_pages_available = 0u;
     physical_pages_allocated = 0u;
@@ -781,13 +799,85 @@ static int page_table_page_release(uint64_t physical)
 
     const uint32_t page = (uint32_t)(physical >> PAGE_SHIFT);
     if (page >= PHYSICAL_PAGE_COUNT || !page_table_page_is_registered(page) ||
-        !page_is_owned(page) || !page_is_allocated(page) ||
-        physical_pages_allocated == 0u) return 0;
+        page_table_page_is_referenced(page) || !page_is_owned(page) ||
+        !page_is_allocated(page) || physical_pages_allocated == 0u) return 0;
 
     volatile uint64_t *entries = (volatile uint64_t *)(uintptr_t)physical;
     for (uint32_t i = 0u; i < 512u; ++i) entries[i] = 0u;
     if (!physical_page_free(physical)) return 0;
     page_table_page_unregister(page);
+    return 1;
+}
+
+/*
+ * Link a registered child into an unattached page-table parent. This API
+ * deliberately does not modify the active root, CR3, or TLB.
+ * A child may have only one parent in this experimental detached hierarchy.
+ */
+static int page_table_detached_link_child(uint64_t parent_physical,
+                                          uint32_t index,
+                                          uint64_t child_physical,
+                                          uint64_t flags)
+{
+    if (parent_physical < FIRST_ALLOCATABLE_ADDRESS ||
+        parent_physical >= PHYSICAL_LIMIT ||
+        child_physical < FIRST_ALLOCATABLE_ADDRESS ||
+        child_physical >= PHYSICAL_LIMIT ||
+        (parent_physical & ((uint64_t)PAGE_SIZE - 1u)) != 0u ||
+        (child_physical & ((uint64_t)PAGE_SIZE - 1u)) != 0u ||
+        index >= 512u || parent_physical == child_physical ||
+        (flags & PAGE_ENTRY_PRESENT) == 0u ||
+        (flags & ~((uint64_t)(PAGE_ENTRY_PRESENT | PAGE_ENTRY_WRITABLE | PAGE_ENTRY_USER |
+                              PAGE_ENTRY_WRITE_THROUGH | PAGE_ENTRY_CACHE_DISABLE))) != 0u)
+        return 0;
+
+    const uint32_t parent_page = (uint32_t)(parent_physical >> PAGE_SHIFT);
+    const uint32_t child_page = (uint32_t)(child_physical >> PAGE_SHIFT);
+    if (!page_table_page_is_registered(parent_page) ||
+        !page_table_page_is_registered(child_page) ||
+        page_table_page_is_referenced(child_page) ||
+        !page_is_owned(parent_page) || !page_is_allocated(parent_page) ||
+        !page_is_owned(child_page) || !page_is_allocated(child_page))
+        return 0;
+
+    volatile uint64_t *parent = (volatile uint64_t *)(uintptr_t)parent_physical;
+    if (parent[index] != 0u) return 0;
+    parent[index] = (child_physical & PAGE_ENTRY_ADDRESS_MASK) | flags;
+    page_table_page_set_referenced(child_page);
+    return 1;
+}
+
+/* Detach a child from its registered parent before the child can be released. */
+static int page_table_detached_unlink_child(uint64_t parent_physical,
+                                            uint32_t index,
+                                            uint64_t child_physical)
+{
+    if (parent_physical < FIRST_ALLOCATABLE_ADDRESS ||
+        parent_physical >= PHYSICAL_LIMIT ||
+        child_physical < FIRST_ALLOCATABLE_ADDRESS ||
+        child_physical >= PHYSICAL_LIMIT ||
+        (parent_physical & ((uint64_t)PAGE_SIZE - 1u)) != 0u ||
+        (child_physical & ((uint64_t)PAGE_SIZE - 1u)) != 0u ||
+        index >= 512u || parent_physical == child_physical)
+        return 0;
+
+    const uint32_t parent_page = (uint32_t)(parent_physical >> PAGE_SHIFT);
+    const uint32_t child_page = (uint32_t)(child_physical >> PAGE_SHIFT);
+    if (!page_table_page_is_registered(parent_page) ||
+        !page_table_page_is_registered(child_page) ||
+        !page_table_page_is_referenced(child_page) ||
+        !page_is_owned(parent_page) || !page_is_allocated(parent_page) ||
+        !page_is_owned(child_page) || !page_is_allocated(child_page))
+        return 0;
+
+    volatile uint64_t *parent = (volatile uint64_t *)(uintptr_t)parent_physical;
+    const uint64_t entry = parent[index];
+    if ((entry & PAGE_ENTRY_PRESENT) == 0u ||
+        (entry & PAGE_ENTRY_ADDRESS_MASK) != child_physical)
+        return 0;
+
+    parent[index] = 0u;
+    page_table_page_clear_referenced(child_page);
     return 1;
 }
 
@@ -815,13 +905,26 @@ static int page_table_page_allocator_validation_test(void)
     const uint64_t ordinary_pattern = 0x1122334455667788ull;
     ordinary[0] = ordinary_pattern;
     if (page_table_page_release(ordinary_physical) ||
-        ordinary[0] != ordinary_pattern ||
-        !physical_page_free(ordinary_physical)) return 0;
+        ordinary[0] != ordinary_pattern) return 0;
 
-    a[0] = PAGE_ENTRY_PRESENT | PAGE_ENTRY_WRITABLE;
-    if (!page_table_page_release(first) || a[0] != 0u ||
+    /* Build and tear down a detached parent-child link without touching CR3. */
+    if (!page_table_detached_link_child(first, 7u, second,
+                                        PAGE_ENTRY_PRESENT | PAGE_ENTRY_WRITABLE) ||
+        page_table_detached_link_child(first, 7u, second,
+                                       PAGE_ENTRY_PRESENT | PAGE_ENTRY_WRITABLE) ||
+        page_table_page_release(second) ||
+        page_table_detached_link_child(first, 512u, second, PAGE_ENTRY_PRESENT) ||
+        page_table_detached_link_child(first, 8u, ordinary_physical, PAGE_ENTRY_PRESENT) ||
+        page_table_detached_unlink_child(first, 8u, second) ||
+        !page_table_detached_unlink_child(first, 7u, second) ||
+        page_table_detached_unlink_child(first, 7u, second) ||
+        !page_table_page_release(second)) return 0;
+
+    ordinary[0] = ordinary_pattern;
+    if (ordinary[0] != ordinary_pattern ||
+        !physical_page_free(ordinary_physical) ||
+        !page_table_page_release(first) || a[0] != 0u ||
         page_table_page_release(first) ||
-        !page_table_page_release(second) ||
         physical_pages_allocated != allocated_before ||
         !physical_memory_accounting_valid()) return 0;
     return 1;
