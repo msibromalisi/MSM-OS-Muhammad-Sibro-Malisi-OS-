@@ -102,7 +102,8 @@ static void serial_write_character(char value)
 static void serial_write_hex64(uint64_t value)
 {
     static const char digits[] = "0123456789ABCDEF";
-    serial_write_string("0x");
+    serial_write_character('0');
+    serial_write_character('x');
     for (int shift = 60; shift >= 0; shift -= 4) {
         serial_write_character(digits[(value >> (uint32_t)shift) & 0x0fu]);
     }
