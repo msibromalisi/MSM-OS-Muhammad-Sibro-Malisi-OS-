@@ -50,6 +50,8 @@ extern uint8_t __kernel_start[];
 extern uint8_t __kernel_end[];
 
 static uint8_t physical_page_bitmap[BITMAP_BYTES];
+/* Reserved pages are never releasable through the allocator API. */
+static uint8_t physical_page_owned_bitmap[BITMAP_BYTES];
 static uint32_t physical_pages_available;
 static uint32_t physical_pages_allocated;
 static uint32_t physical_page_allocation_hint;
@@ -433,6 +435,21 @@ static int multiboot2_information_valid(uint32_t information_address)
     return end_tag_seen && memory_map_seen && usable_entries != 0u;
 }
 
+static int page_is_owned(uint32_t page_index)
+{
+    return (physical_page_owned_bitmap[page_index >> 3u] & (uint8_t)(1u << (page_index & 7u))) != 0u;
+}
+
+static void mark_page_owned(uint32_t page_index)
+{
+    physical_page_owned_bitmap[page_index >> 3u] |= (uint8_t)(1u << (page_index & 7u));
+}
+
+static void clear_page_owned(uint32_t page_index)
+{
+    physical_page_owned_bitmap[page_index >> 3u] &= (uint8_t)~(uint8_t)(1u << (page_index & 7u));
+}
+
 static int page_is_allocated(uint32_t page_index)
 {
     return (physical_page_bitmap[page_index >> 3u] &
@@ -543,6 +560,7 @@ static void physical_memory_initialize(uint32_t information_address)
 {
     for (uint32_t i = 0u; i < BITMAP_BYTES; ++i) {
         physical_page_bitmap[i] = 0xffu;
+        physical_page_owned_bitmap[i] = 0u;
     }
     physical_pages_available = 0u;
     physical_pages_allocated = 0u;
@@ -691,6 +709,7 @@ static uint64_t physical_page_allocate(void)
     }
 
     mark_page_allocated(page);
+    mark_page_owned(page);
     ++physical_pages_allocated;
 
     physical_page_allocation_hint = page + 1u;
@@ -699,6 +718,20 @@ static uint64_t physical_page_allocate(void)
     }
 
     return (uint64_t)page << PAGE_SHIFT;
+}
+
+/* Release only allocator-owned pages; reserved pages and double frees fail. */
+static int physical_page_free(uint64_t physical_address)
+{
+    if (physical_address < FIRST_ALLOCATABLE_ADDRESS || physical_address >= PHYSICAL_LIMIT ||
+        (physical_address & ((uint64_t)PAGE_SIZE - 1u)) != 0u) return 0;
+    const uint32_t page = (uint32_t)(physical_address >> PAGE_SHIFT);
+    if (page >= PHYSICAL_PAGE_COUNT || !page_is_owned(page) || !page_is_allocated(page) || physical_pages_allocated == 0u) return 0;
+    clear_page_owned(page);
+    mark_page_available(page);
+    --physical_pages_allocated;
+    if (page < physical_page_allocation_hint) physical_page_allocation_hint = page;
+    return 1;
 }
 
 __attribute__((noreturn))
@@ -765,6 +798,24 @@ void kernel_main(uint32_t multiboot_information_address)
         }
     }
 
+    const uint32_t available_before_release = physical_pages_available;
+    if (!physical_page_free(page_b) || physical_pages_allocated != 2u ||
+        physical_pages_available != available_before_release + 1u ||
+        physical_page_free(page_b) ||
+        physical_page_free(FIRST_ALLOCATABLE_ADDRESS) ||
+        physical_page_free(page_a + 1u)) {
+        serial_write_string("MSM_OS_X86_64_PMM_FREE_FAIL\\n");
+        qemu_debug_exit(0x11u);
+    }
+    const uint64_t page_d = physical_page_allocate();
+    if (page_d == 0u || page_d == page_a || page_d == page_c ||
+        physical_pages_allocated != 3u ||
+        physical_pages_available != available_before_release ||
+        !physical_memory_accounting_valid()) {
+        serial_write_string("MSM_OS_X86_64_PMM_FREE_FAIL\\n");
+        qemu_debug_exit(0x11u);
+    }
+    serial_write_string("MSM_OS_X86_64_PMM_FREE_OK\\n");
     serial_write_string("MSM_OS_X86_64_PMM_ACCOUNTING_OK\n");
     serial_write_string("MSM_OS_X86_64_PMM_OK\n");
     serial_write_string("MSM_OS_X86_64_BOOT_OK\n");
