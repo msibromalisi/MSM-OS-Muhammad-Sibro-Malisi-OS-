@@ -14,11 +14,11 @@ Sistem operasi independen dengan Bahasa MSM dan antarmuka berbahasa Indonesia.
 
 **Status: kernel x86-64 eksperimental telah lulus smoke test boot QEMU, validasi Multiboot2, dan pengujian awal physical page allocator pada CI.**
 
-Kernel juga memasang IDT dasar untuk exception invalid-opcode, double-fault, general-protection, dan page-fault. Fondasi VMM memvalidasi alamat virtual canonical 48-bit serta membangun dan menguji entry leaf 4 KiB; page-table aktif belum dimutasi.
+Kernel juga memasang IDT dasar untuk exception invalid-opcode, double-fault, general-protection, dan page-fault. Fondasi VMM memvalidasi alamat virtual canonical 48-bit, membangun entry leaf 4 KiB, dan melakukan page-table walk read-only terhadap identity map bootstrap (termasuk leaf 2 MiB). Mapping aktif, alokasi tabel, dan perubahan CR3/TLB belum diimplementasikan.
 
 Physical page allocator eksperimental menggunakan bitmap statis untuk rentang fisik 0–1 GiB yang dipetakan saat bootstrap. Halaman hanya dibuka dari entri RAM tersedia, kemudian wilayah rendah, image kernel/BSS, blok informasi Multiboot2, dan modul bootloader dicadangkan. Tiga alokasi halaman diuji saat boot.
 
-Bukti ini bukan kesiapan penggunaan harian atau instalasi pada perangkat fisik. Belum tersedia virtual memory manager lengkap (page-table walk/map/unmap), heap, scheduler, driver perangkat, GUI, installer, atau dukungan ARM64/mobile yang siap digunakan.
+Bukti ini bukan kesiapan penggunaan harian atau instalasi pada perangkat fisik. Belum tersedia virtual memory manager lengkap (page-table create/map/unmap dan address-space management), heap, scheduler, driver perangkat, GUI, installer, atau dukungan ARM64/mobile yang siap digunakan.
 
 ## Dokumentasi utama
 
