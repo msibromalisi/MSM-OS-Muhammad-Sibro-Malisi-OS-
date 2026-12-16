@@ -35,6 +35,6 @@ Smoke test memeriksa:
 - Belum ada API untuk walk, create, map, unmap, atau destroy page table.
 - Belum ada direct-map/higher-half layout, address space per proses, TLB shootdown, atau proteksi user/supervisor.
 - Alamat fisik yang dapat dialokasikan masih dibatasi PMM sampai 1 GiB.
-- Tahap berikutnya harus mendesain representasi entry PML4/PDPT/PD/PT, validasi alamat fisik dan flags, serta mekanisme akses tabel halaman yang aman sebelum mengaktifkan mutasi page table.
+- Tahap berikutnya adalah merancang page-table walk dan mekanisme akses tabel halaman yang aman. Mutasi page table belum diimplementasikan.
 - Pengujian QEMU tidak membuktikan kompatibilitas perangkat fisik.
 
