@@ -83,6 +83,44 @@ static int virtual_memory_address_validation_test(void)
            !virtual_address_is_page_aligned(0x0000000000001001ull);
 }
 
+/* Supported 4 KiB leaf-entry bits for the current x86-64 baseline. */
+#define PAGE_ENTRY_PRESENT 0x001ull
+#define PAGE_ENTRY_WRITABLE 0x002ull
+#define PAGE_ENTRY_USER 0x004ull
+#define PAGE_ENTRY_WRITE_THROUGH 0x008ull
+#define PAGE_ENTRY_CACHE_DISABLE 0x010ull
+#define PAGE_ENTRY_ACCESSED 0x020ull
+#define PAGE_ENTRY_DIRTY 0x040ull
+#define PAGE_ENTRY_GLOBAL 0x100ull
+#define PAGE_ENTRY_ADDRESS_MASK 0x000ffffffffff000ull
+#define PAGE_ENTRY_ALLOWED_FLAGS (PAGE_ENTRY_PRESENT | PAGE_ENTRY_WRITABLE | PAGE_ENTRY_USER | PAGE_ENTRY_WRITE_THROUGH | PAGE_ENTRY_CACHE_DISABLE | PAGE_ENTRY_ACCESSED | PAGE_ENTRY_DIRTY | PAGE_ENTRY_GLOBAL)
+
+/* Build a 4 KiB leaf entry without touching the active page tables. */
+static int page_table_leaf_entry_build(uint64_t physical_address, uint64_t flags, uint64_t *entry_out)
+{
+    if (entry_out == (uint64_t *)0 || physical_address >= PHYSICAL_LIMIT ||
+        (physical_address & ((uint64_t)PAGE_SIZE - 1u)) != 0u ||
+        (flags & PAGE_ENTRY_PRESENT) == 0u ||
+        (flags & ~PAGE_ENTRY_ALLOWED_FLAGS) != 0u) {
+        return 0;
+    }
+    *entry_out = (physical_address & PAGE_ENTRY_ADDRESS_MASK) | flags;
+    return 1;
+}
+
+static int page_table_leaf_entry_validation_test(void)
+{
+    uint64_t entry = 0xfeedfacefeedfaceull;
+    if (!page_table_leaf_entry_build(0x00200000ull, PAGE_ENTRY_PRESENT | PAGE_ENTRY_WRITABLE, &entry) || entry != 0x00200003ull) return 0;
+    if (!page_table_leaf_entry_build(0x00300000ull, PAGE_ENTRY_PRESENT | PAGE_ENTRY_USER, &entry) || entry != 0x00300005ull) return 0;
+    entry = 0xfeedfacefeedfaceull;
+    if (page_table_leaf_entry_build(0x00200000ull, PAGE_ENTRY_WRITABLE, &entry) || entry != 0xfeedfacefeedfaceull) return 0;
+    if (page_table_leaf_entry_build(0x00200001ull, PAGE_ENTRY_PRESENT, &entry)) return 0;
+    if (page_table_leaf_entry_build(PHYSICAL_LIMIT, PAGE_ENTRY_PRESENT, &entry)) return 0;
+    if (page_table_leaf_entry_build(0x00200000ull, PAGE_ENTRY_PRESENT | 0x080ull, &entry)) return 0;
+    return !page_table_leaf_entry_build(0x00200000ull, PAGE_ENTRY_PRESENT, (uint64_t *)0);
+}
+
 static inline void outb(uint16_t port, uint8_t value)
 {
     __asm__ volatile ("outb %0, %1" : : "a"(value), "Nd"(port) : "memory");
@@ -620,6 +658,12 @@ void kernel_main(uint32_t multiboot_information_address)
         qemu_debug_exit(0x11u);
     }
     serial_write_string("MSM_OS_X86_64_VMM_ADDRESS_OK\n");
+
+    if (!page_table_leaf_entry_validation_test()) {
+        serial_write_string("MSM_OS_X86_64_VMM_ENTRY_FAIL\\n");
+        qemu_debug_exit(0x11u);
+    }
+    serial_write_string("MSM_OS_X86_64_VMM_ENTRY_OK\\n");
 
     const uint64_t page_a = physical_page_allocate();
     const uint64_t page_b = physical_page_allocate();
