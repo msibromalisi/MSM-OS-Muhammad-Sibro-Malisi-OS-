@@ -99,6 +99,15 @@ static void serial_write_character(char value)
     }
 }
 
+static void serial_write_hex64(uint64_t value)
+{
+    static const char digits[] = "0123456789ABCDEF";
+    serial_write_string("0x");
+    for (int shift = 60; shift >= 0; shift -= 4) {
+        serial_write_character(digits[(value >> (uint32_t)shift) & 0x0fu]);
+    }
+}
+
 static void serial_write_string(const char *value)
 {
     while (*value != '\0') {
@@ -159,8 +168,9 @@ static __attribute__((noreturn)) void exception_halt(uint32_t code)
 static __attribute__((interrupt))
 void exception_invalid_opcode(struct interrupt_frame *frame)
 {
-    (void)frame;
-    serial_write_string("MSM_OS_X86_64_EXCEPTION_UD\n");
+    serial_write_string("MSM_OS_X86_64_EXCEPTION_UD_RIP=");
+    serial_write_hex64(frame->instruction_pointer);
+    serial_write_string("\n");
     exception_halt(0x23u);
 }
 
