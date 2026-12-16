@@ -35,6 +35,13 @@ jobs:
       - name: Build bootable ISO
         run: make iso
 
+      - name: Disassemble invalid-opcode address
+        run: |
+          echo "=== kernel symbols ==="
+          nm -n build/msm-kernel.elf | grep -E 'mark_page_available|physical_memory_initialize|kernel_main|serial_write_string' || true
+          echo "=== disassembly around observed RIP 0x101916 ==="
+          objdump -d -Mintel --start-address=0x1018e0 --stop-address=0x101950 build/msm-kernel.elf
+
       - name: Boot QEMU and verify serial sentinel
         run: make qemu
 
