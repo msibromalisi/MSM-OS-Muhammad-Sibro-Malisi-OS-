@@ -1129,14 +1129,14 @@ static int page_table_detached_4k_translation_validation_test(void)
     if (page_table_translate_from_root(root, virtual_address, &translated) != -1 ||
         translated != 0xfeedfacefeedfaceull) return 0;
     root_table[i4] = (pdpt & PAGE_ENTRY_ADDRESS_MASK) |
-                     PAGE_ENTRY_PRESENT | PAGE_ENTRY_WRITABLE;
+                     PAGE_ENTRY_PRESENT | PAGE_ENTRY_WRITABLE | PAGE_ENTRY_USER;
 
     volatile uint64_t *pdpt_table = (volatile uint64_t *)(uintptr_t)pdpt;
     pdpt_table[i3] = PHYSICAL_LIMIT | PAGE_ENTRY_PRESENT | PAGE_ENTRY_WRITABLE;
     if (page_table_translate_from_root(root, virtual_address, &translated) != -1 ||
         translated != 0xfeedfacefeedfaceull) return 0;
     pdpt_table[i3] = (pd & PAGE_ENTRY_ADDRESS_MASK) |
-                     PAGE_ENTRY_PRESENT | PAGE_ENTRY_WRITABLE;
+                     PAGE_ENTRY_PRESENT | PAGE_ENTRY_WRITABLE | PAGE_ENTRY_USER;
 
     volatile uint64_t *pd_table = (volatile uint64_t *)(uintptr_t)pd;
     pd_table[i2] = PHYSICAL_LIMIT | PAGE_ENTRY_PRESENT | PAGE_ENTRY_WRITABLE;
