@@ -52,6 +52,7 @@ extern uint8_t __kernel_end[];
 static uint8_t physical_page_bitmap[BITMAP_BYTES];
 static uint32_t physical_pages_available;
 static uint32_t physical_pages_allocated;
+static uint32_t physical_page_allocation_hint;
 
 static inline void outb(uint16_t port, uint8_t value)
 {
@@ -322,8 +323,8 @@ static void mark_page_available(uint32_t page_index)
     const uint8_t current = *slot;
     if ((current & mask) != 0u) {
         *slot = (uint8_t)(current & (uint8_t)~mask);
-            ++physical_pages_available;
-        }
+        ++physical_pages_available;
+    }
 }
 
 /* Reserve every page touched by [start, end), including partial pages. */
@@ -408,6 +409,8 @@ static void physical_memory_initialize(uint32_t information_address)
     }
     physical_pages_available = 0u;
     physical_pages_allocated = 0u;
+    physical_page_allocation_hint =
+        (uint32_t)(FIRST_ALLOCATABLE_ADDRESS >> PAGE_SHIFT);
     serial_write_string("MSM_OS_X86_64_PMM_BITMAP_READY\n");
 
     const struct multiboot2_info *info =
@@ -479,18 +482,60 @@ static void physical_memory_initialize(uint32_t information_address)
     serial_write_string("MSM_OS_X86_64_PMM_INIT_DONE\n");
 }
 
-static uint64_t physical_page_allocate(void)
+/*
+ * Find a free page in [first_page, end_page). The caller supplies a bounded
+ * range; PHYSICAL_PAGE_COUNT is also used as the not-found sentinel.
+ */
+static uint32_t physical_page_find_free(uint32_t first_page,
+                                        uint32_t end_page)
 {
-    for (uint32_t page = 0u;
-         page < PHYSICAL_PAGE_COUNT;
-         ++page) {
+    for (uint32_t page = first_page; page < end_page; ++page) {
         if (!page_is_allocated(page)) {
-            mark_page_allocated(page);
-            ++physical_pages_allocated;
-            return (uint64_t)page << PAGE_SHIFT;
+            return page;
         }
     }
-    return 0u;
+    return PHYSICAL_PAGE_COUNT;
+}
+
+/*
+ * Allocate from a rotating search hint. This avoids rescanning all earlier
+ * allocations on every call while retaining a wraparound path for holes.
+ */
+static uint64_t physical_page_allocate(void)
+{
+    const uint32_t first_allocatable_page =
+        (uint32_t)(FIRST_ALLOCATABLE_ADDRESS >> PAGE_SHIFT);
+
+    if (physical_pages_available == 0u) {
+        return 0u;
+    }
+
+    uint32_t start_page = physical_page_allocation_hint;
+    if (start_page < first_allocatable_page ||
+        start_page >= PHYSICAL_PAGE_COUNT) {
+        start_page = first_allocatable_page;
+    }
+
+    uint32_t page = physical_page_find_free(start_page,
+                                            PHYSICAL_PAGE_COUNT);
+    if (page == PHYSICAL_PAGE_COUNT && start_page > first_allocatable_page) {
+        page = physical_page_find_free(first_allocatable_page, start_page);
+    }
+    if (page == PHYSICAL_PAGE_COUNT) {
+        /* The availability counter and bitmap disagree; fail closed. */
+        physical_pages_available = 0u;
+        return 0u;
+    }
+
+    mark_page_allocated(page);
+    ++physical_pages_allocated;
+
+    physical_page_allocation_hint = page + 1u;
+    if (physical_page_allocation_hint >= PHYSICAL_PAGE_COUNT) {
+        physical_page_allocation_hint = first_allocatable_page;
+    }
+
+    return (uint64_t)page << PAGE_SHIFT;
 }
 
 __attribute__((noreturn))
