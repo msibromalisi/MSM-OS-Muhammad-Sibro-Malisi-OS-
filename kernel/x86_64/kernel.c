@@ -52,6 +52,8 @@ extern uint8_t __kernel_end[];
 static uint8_t physical_page_bitmap[BITMAP_BYTES];
 /* Reserved pages are never releasable through the allocator API. */
 static uint8_t physical_page_owned_bitmap[BITMAP_BYTES];
+/* Separate type registry: only pages created by the page-table allocator may be released through its API. */
+static uint8_t page_table_page_bitmap[BITMAP_BYTES];
 static uint32_t physical_pages_available;
 static uint32_t physical_pages_allocated;
 static uint32_t physical_page_allocation_hint;
@@ -435,6 +437,21 @@ static int multiboot2_information_valid(uint32_t information_address)
     return end_tag_seen && memory_map_seen && usable_entries != 0u;
 }
 
+static int page_table_page_is_registered(uint32_t page_index)
+{
+    return (page_table_page_bitmap[page_index >> 3u] & (uint8_t)(1u << (page_index & 7u))) != 0u;
+}
+
+static void page_table_page_register(uint32_t page_index)
+{
+    page_table_page_bitmap[page_index >> 3u] |= (uint8_t)(1u << (page_index & 7u));
+}
+
+static void page_table_page_unregister(uint32_t page_index)
+{
+    page_table_page_bitmap[page_index >> 3u] &= (uint8_t)~(uint8_t)(1u << (page_index & 7u));
+}
+
 static int page_is_owned(uint32_t page_index)
 {
     return (physical_page_owned_bitmap[page_index >> 3u] & (uint8_t)(1u << (page_index & 7u))) != 0u;
@@ -561,6 +578,7 @@ static void physical_memory_initialize(uint32_t information_address)
     for (uint32_t i = 0u; i < BITMAP_BYTES; ++i) {
         physical_page_bitmap[i] = 0xffu;
         physical_page_owned_bitmap[i] = 0u;
+        page_table_page_bitmap[i] = 0u;
     }
     physical_pages_available = 0u;
     physical_pages_allocated = 0u;
@@ -751,6 +769,7 @@ static uint64_t page_table_page_allocate(void)
 
     volatile uint64_t *entries = (volatile uint64_t *)(uintptr_t)physical;
     for (uint32_t i = 0u; i < 512u; ++i) entries[i] = 0u;
+    page_table_page_register((uint32_t)(physical >> PAGE_SHIFT));
     return physical;
 }
 
@@ -761,12 +780,15 @@ static int page_table_page_release(uint64_t physical)
         (physical & ((uint64_t)PAGE_SIZE - 1u)) != 0u) return 0;
 
     const uint32_t page = (uint32_t)(physical >> PAGE_SHIFT);
-    if (page >= PHYSICAL_PAGE_COUNT || !page_is_owned(page) ||
-        !page_is_allocated(page) || physical_pages_allocated == 0u) return 0;
+    if (page >= PHYSICAL_PAGE_COUNT || !page_table_page_is_registered(page) ||
+        !page_is_owned(page) || !page_is_allocated(page) ||
+        physical_pages_allocated == 0u) return 0;
 
     volatile uint64_t *entries = (volatile uint64_t *)(uintptr_t)physical;
     for (uint32_t i = 0u; i < 512u; ++i) entries[i] = 0u;
-    return physical_page_free(physical);
+    if (!physical_page_free(physical)) return 0;
+    page_table_page_unregister(page);
+    return 1;
 }
 
 static int page_table_page_allocator_validation_test(void)
@@ -785,6 +807,13 @@ static int page_table_page_allocator_validation_test(void)
     for (uint32_t i = 0u; i < 512u; ++i) {
         if (a[i] != 0u || b[i] != 0u) return 0;
     }
+
+    /* A regular PMM page must never be treated as a page-table page. */
+    volatile uint64_t *ordinary = (volatile uint64_t *)(uintptr_t)(FIRST_ALLOCATABLE_ADDRESS + PAGE_SIZE);
+    const uint64_t ordinary_pattern = 0x1122334455667788ull;
+    ordinary[0] = ordinary_pattern;
+    if (page_table_page_release(FIRST_ALLOCATABLE_ADDRESS + PAGE_SIZE) ||
+        ordinary[0] != ordinary_pattern) return 0;
 
     a[0] = PAGE_ENTRY_PRESENT | PAGE_ENTRY_WRITABLE;
     if (!page_table_page_release(first) || a[0] != 0u ||
