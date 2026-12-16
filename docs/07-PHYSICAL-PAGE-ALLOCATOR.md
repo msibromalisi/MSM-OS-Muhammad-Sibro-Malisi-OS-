@@ -28,7 +28,8 @@ Jika berhasil, kernel menulis `MSM_OS_X86_64_PMM_OK`. Jika gagal, kernel menulis
 
 ## Batasan penting
 
-- Belum ada fungsi free/release.
+- `physical_page_free` hanya melepas halaman yang benar-benar dimiliki allocator; halaman reserved, alamat tidak sejajar, alamat di luar batas, dan double-free ditolak.
+- Bitmap kepemilikan terpisah mencegah kernel image, metadata boot, dan halaman reserved dilepas secara tidak sengaja.
 - Belum ada lock atau sinkronisasi SMP; implementasi hanya untuk satu CPU dan interrupt dinonaktifkan.
 - Belum ada virtual memory manager, heap, page-table mapping API, NUMA, atau dukungan RAM di atas 1 GiB.
 - Belum ada reclaim bootloader memory selain rentang modul yang secara eksplisit dicadangkan.
@@ -43,3 +44,7 @@ Perubahan hanya dinyatakan lulus setelah CI melakukan build bersih, validasi ELF
 ## Validasi konsistensi bitmap
 
 Boot smoke test juga melakukan satu pemindaian diagnostik terhadap seluruh bitmap 1 GiB. Jumlah bit bebas harus sama dengan `physical_pages_available`, tidak boleh ada halaman di bawah 1 MiB yang berstatus bebas, dan allocation hint harus berada dalam rentang halaman yang dapat dikelola. Jika pemeriksaan gagal, kernel mengeluarkan sentinel PMM gagal dan menghentikan boot. Pemindaian ini hanya untuk validasi saat boot, bukan jalur alokasi normal.
+
+## Validasi pelepasan halaman
+
+Smoke test melepas satu halaman hasil alokasi, memeriksa perubahan penghitung, menolak double-free, menolak pelepasan halaman reserved, menolak alamat tidak sejajar, lalu mengalokasikan halaman lagi. Bitmap kepemilikan terpisah memastikan hanya halaman yang dialokasikan melalui API ini yang dapat dilepas. Implementasi tetap single-CPU dan belum memiliki sinkronisasi SMP.
