@@ -838,6 +838,7 @@ static int page_table_detached_link_child(uint64_t parent_physical,
     const uint32_t child_page = (uint32_t)(child_physical >> PAGE_SHIFT);
     if (!page_table_page_is_registered(parent_page) ||
         !page_table_page_is_registered(child_page) ||
+        page_table_page_is_referenced(parent_page) ||
         page_table_page_is_referenced(child_page) ||
         !page_is_owned(parent_page) || !page_is_allocated(parent_page) ||
         !page_is_owned(child_page) || !page_is_allocated(child_page))
@@ -916,6 +917,7 @@ static int page_table_page_allocator_validation_test(void)
         page_table_detached_link_child(first, 7u, second,
                                        PAGE_ENTRY_PRESENT | PAGE_ENTRY_WRITABLE) ||
         page_table_page_release(second) ||
+        page_table_detached_link_child(second, 1u, first, PAGE_ENTRY_PRESENT) ||
         page_table_detached_link_child(first, 512u, second, PAGE_ENTRY_PRESENT) ||
         page_table_detached_link_child(first, 8u, ordinary_physical, PAGE_ENTRY_PRESENT) ||
         page_table_detached_unlink_child(first, 8u, second) ||
