@@ -264,15 +264,32 @@ static void expose_usable_physical_range(uint64_t start, uint64_t end)
     end &= ~((uint64_t)PAGE_SIZE - 1u);
     serial_write_string("MSM_OS_X86_64_PMM_EXPOSE_ALIGNED\\n");
 
+    const uint32_t first_page = (uint32_t)(start >> PAGE_SHIFT);
+    const uint32_t end_page = (uint32_t)(end >> PAGE_SHIFT);
+    if (first_page >= PHYSICAL_PAGE_COUNT ||
+        end_page > PHYSICAL_PAGE_COUNT ||
+        end_page < first_page) {
+        serial_write_string("MSM_OS_X86_64_PMM_EXPOSE_BOUNDS_FAIL\\n");
+        qemu_debug_exit(0x11u);
+    }
+
+    serial_write_string("MSM_OS_X86_64_PMM_EXPOSE_LOOP_BEGIN\\n");
     uint32_t exposed = 0u;
-    for (uint64_t address = start; address < end; address += PAGE_SIZE) {
-        const uint64_t page_index = address >> PAGE_SHIFT;
+    for (uint32_t page_index = first_page;
+         page_index < end_page;
+         ++page_index) {
         if (page_index >= PHYSICAL_PAGE_COUNT) {
             serial_write_string("MSM_OS_X86_64_PMM_EXPOSE_INDEX_FAIL\\n");
             qemu_debug_exit(0x11u);
         }
-        mark_page_available((uint32_t)page_index);
+        if (exposed == 0u) {
+            serial_write_string("MSM_OS_X86_64_PMM_EXPOSE_FIRST_PAGE\\n");
+        }
+        mark_page_available(page_index);
         ++exposed;
+        if (exposed == 1u) {
+            serial_write_string("MSM_OS_X86_64_PMM_EXPOSE_FIRST_MARKED\\n");
+        }
         if ((exposed & 0x3fffu) == 0u) {
             serial_write_string("MSM_OS_X86_64_PMM_EXPOSE_PROGRESS\\n");
         }
