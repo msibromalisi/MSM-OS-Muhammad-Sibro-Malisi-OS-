@@ -802,9 +802,9 @@ void kernel_main(uint32_t multiboot_information_address)
     if (!physical_page_free(page_b) || physical_pages_allocated != 2u ||
         physical_pages_available != available_before_release + 1u ||
         physical_page_free(page_b) ||
-        physical_page_free(FIRST_ALLOCATABLE_ADDRESS) ||
+        physical_page_free(0x00080000ull) ||
         physical_page_free(page_a + 1u)) {
-        serial_write_string("MSM_OS_X86_64_PMM_FREE_FAIL\\n");
+        serial_write_string("MSM_OS_X86_64_PMM_FREE_FAIL\n");
         qemu_debug_exit(0x11u);
     }
     const uint64_t page_d = physical_page_allocate();
@@ -812,10 +812,10 @@ void kernel_main(uint32_t multiboot_information_address)
         physical_pages_allocated != 3u ||
         physical_pages_available != available_before_release ||
         !physical_memory_accounting_valid()) {
-        serial_write_string("MSM_OS_X86_64_PMM_FREE_FAIL\\n");
+        serial_write_string("MSM_OS_X86_64_PMM_FREE_FAIL\n");
         qemu_debug_exit(0x11u);
     }
-    serial_write_string("MSM_OS_X86_64_PMM_FREE_OK\\n");
+    serial_write_string("MSM_OS_X86_64_PMM_FREE_OK\n");
     serial_write_string("MSM_OS_X86_64_PMM_ACCOUNTING_OK\n");
     serial_write_string("MSM_OS_X86_64_PMM_OK\n");
     serial_write_string("MSM_OS_X86_64_BOOT_OK\n");
