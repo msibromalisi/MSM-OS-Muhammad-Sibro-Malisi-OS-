@@ -31,4 +31,4 @@ CI harus lulus build ELF64, validasi Multiboot2, pembuatan ISO, pemeriksaan base
 - Halaman induk yang masih memiliki entri non-nol tidak dapat dilepas; caller harus melepas hubungan dan mengosongkan slot terlebih dahulu.
 - Pengujian mencakup link, penolakan link ganda, indeks di luar batas, penolakan halaman PMM biasa, penolakan release saat direferensikan, unlink, dan penolakan release tabel induk yang masih berisi entri.
 
-API ini hanya membangun/mengubah hierarki yang belum aktif. API tidak mengubah root PML4 aktif, CR3, mapping virtual yang sedang berjalan, atau TLB. Ini bukan implementasi map/unmap virtual umum dan belum aman untuk SMP.
+API ini hanya membangun/mengubah relasi satu tingkat yang belum aktif. API tidak mengubah root PML4 aktif, CR3, mapping virtual yang sedang berjalan, atau TLB. Ini bukan implementasi map/unmap virtual umum dan belum aman untuk SMP.
