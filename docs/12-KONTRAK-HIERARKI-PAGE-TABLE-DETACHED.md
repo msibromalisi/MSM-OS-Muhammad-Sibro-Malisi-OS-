@@ -1,0 +1,55 @@
+# Kontrak hierarki page table detached x86-64
+
+## Status
+
+Fondasi VMM saat ini menyediakan allocator halaman khusus page-table, walker translasi read-only, serta API untuk membangun hierarki page-table **detached** (belum terpasang pada root aktif). Implementasi masih eksperimental, single-CPU, dan dibatasi oleh identity map bootstrap 0–1 GiB.
+
+Dokumen ini mencatat kontrak yang harus dipertahankan sebelum implementasi map/unmap aktif dimulai.
+
+## Model kepemilikan
+
+- Halaman tabel harus berasal dari `page_table_page_allocate()` dan tercatat pada registry khusus page-table.
+- Setiap child hanya boleh memiliki satu parent pada hierarki detached.
+- Metadata relasi menyimpan indeks parent + 1 (nol berarti tidak ada parent) dan slot parent.
+- Bitmap referensi cepat harus konsisten dengan metadata parent eksak. Operasi link, unlink, dan release menolak metadata yang tidak konsisten.
+- Link memvalidasi bahwa parent dan child terdaftar, dimiliki PMM, masih dialokasikan, slot tujuan kosong, dan child belum direferensikan.
+- Sebelum link, rantai ancestor ditelusuri. Relasi yang membentuk siklus atau memiliki edge/metadata ancestor yang tidak cocok ditolak.
+- Unlink wajib cocok pada identitas parent, child, dan slot; entry parent harus benar-benar menunjuk ke child.
+- Child harus kosong sebelum unlink. Subtree dilepas dari bawah ke atas; tabel non-kosong tidak boleh dilepas.
+- Release hanya berlaku untuk halaman page-table terdaftar, tidak direferensikan, metadata konsisten, dimiliki PMM, dan seluruh 512 entry bernilai nol.
+
+## Invarian penting
+
+1. **Tidak ada child yatim:** child yang terhubung tidak dapat dilepas.
+2. **Tidak ada parent palsu:** bitmap referensi dan metadata parent tidak boleh berbeda.
+3. **Tidak ada siklus:** ancestor child tidak boleh menjadi parent baru.
+4. **Tidak ada unlink lintas-slot:** parent, child, dan slot harus cocok persis.
+5. **Tidak ada pelepasan tabel berisi entry:** seluruh entry harus nol.
+6. **Kegagalan bersifat fail-closed:** jika metadata rusak atau tidak lengkap, operasi menolak perubahan.
+
+## Validasi boot yang sudah tersedia
+
+Smoke test allocator/hierarki menguji alokasi halaman berbeda dan bersih, penolakan halaman PMM biasa, link dan unlink, penolakan link ganda, indeks di luar batas, penolakan release saat child direferensikan, penolakan siklus ancestor, penolakan subtree non-kosong, ketepatan identitas parent/slot, ketidaksesuaian bitmap/metadata, dan accounting PMM.
+
+CI tetap harus meluluskan seluruh gerbang: build ELF64, validasi Multiboot2, pembuatan ISO, pemeriksaan baseline instruksi x86-64, serta boot QEMU dengan serial sentinel.
+
+## Batasan yang belum diselesaikan
+
+- Hierarki detached belum dipasang ke CR3 dan tidak mengubah page table aktif.
+- Belum ada API map/unmap virtual aktif, rollback transaksi alokasi, atau pemecahan leaf 2 MiB menjadi tabel 4 KiB.
+- Belum ada invalidasi TLB lokal maupun shootdown lintas-CPU.
+- Belum ada address space per proses, kernel/user isolation, guard page, demand paging, atau copy-on-write.
+- Belum ada sinkronisasi SMP. Registry dan allocator tidak boleh dianggap thread-safe.
+- Akses tabel bergantung pada identity map bootstrap; belum tersedia direct map umum untuk seluruh RAM.
+- Dukungan NX, PAT/cache policy lengkap, dan validasi fitur paging perangkat keras belum menjadi kontrak yang selesai.
+
+## Urutan pekerjaan sebelum map/unmap aktif
+
+1. Selesaikan dan integrasikan validasi rentang alamat virtual canonical sesuai mode paging yang benar-benar diaktifkan.
+2. Tetapkan API lookup/translation dengan kontrak status dan validasi entry untuk 4 KiB serta 2 MiB.
+3. Rancang pemecahan huge-page secara transactional, termasuk rollback jika alokasi tabel gagal.
+4. Tambahkan pemetaan detached dan validasi seluruh jalur sebelum ada commit ke root aktif.
+5. Rancang aktivasi root/CR3 dan invalidasi TLB, dengan larangan melepas tabel yang masih aktif atau ter-cache.
+6. Tambahkan tes fault-injection, boundary, permission, alias, dan regresi boot sebelum mengaktifkan penggunaan umum.
+
+**Larangan rilis:** keberhasilan build ISO dan boot QEMU bukan bukti bahwa OS siap dipasang atau digunakan pada perangkat fisik. Klaim tersebut memerlukan uji boot dan instalasi pada perangkat yang didukung serta dokumentasi kompatibilitas.
