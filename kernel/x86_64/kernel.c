@@ -218,13 +218,20 @@ static void mark_page_allocated(uint32_t page_index)
 
 static void mark_page_available(uint32_t page_index)
 {
+    serial_write_string("MSM_OS_X86_64_PMM_MARK_AVAILABLE_ENTER\n");
     const uint8_t mask = (uint8_t)(1u << (page_index & 7u));
     uint8_t *slot = &physical_page_bitmap[page_index >> 3u];
+    serial_write_string("MSM_OS_X86_64_PMM_MARK_SLOT_READY\n");
 
-    if ((*slot & mask) != 0u) {
-        *slot &= (uint8_t)~mask;
+    const uint8_t current = *slot;
+    serial_write_string("MSM_OS_X86_64_PMM_MARK_BYTE_READ\n");
+    if ((current & mask) != 0u) {
+        *slot = (uint8_t)(current & (uint8_t)~mask);
+        serial_write_string("MSM_OS_X86_64_PMM_MARK_BYTE_WRITTEN\n");
         ++physical_pages_available;
+        serial_write_string("MSM_OS_X86_64_PMM_MARK_COUNT_INCREMENTED\n");
     }
+    serial_write_string("MSM_OS_X86_64_PMM_MARK_AVAILABLE_DONE\n");
 }
 
 /* Reserve every page touched by [start, end), including partial pages. */
