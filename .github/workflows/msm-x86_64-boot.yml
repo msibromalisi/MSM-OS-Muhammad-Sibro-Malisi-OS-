@@ -35,11 +35,17 @@ jobs:
       - name: Build bootable ISO
         run: make iso
 
-      - name: Disassemble invalid-opcode address
+      - name: Enforce x86-64 baseline instruction set
         run: |
-          echo "=== kernel symbols ==="
-          nm -n build/msm-kernel.elf | grep -E 'mark_page_available|physical_memory_initialize|kernel_main|serial_write_string' || true
-          echo "=== disassembly around observed RIP 0x101916 ==="
+          echo "=== compiler target ==="
+          cc -Q --help=target | grep -E 'march=|mbmi2|mbmi '
+          echo "=== reject BMI2 instructions in kernel ==="
+          if objdump -d -Mintel build/msm-kernel.elf | grep -E '\b(shlx|shrx|sarx|mulx|rorx|bzhi|pdep|pext)\b'; then
+            echo "ERROR: kernel contains BMI2 instructions unsupported by baseline x86-64."
+            exit 1
+          fi
+          echo "MSM_OS_X86_64_BASELINE_INSTRUCTIONS_OK"
+          echo "=== former invalid-opcode address ==="
           objdump -d -Mintel --start-address=0x1018e0 --stop-address=0x101950 build/msm-kernel.elf
 
       - name: Boot QEMU and verify serial sentinel

@@ -5,7 +5,7 @@ KERNEL_OBJECTS := $(BUILD_DIR)/entry.o $(BUILD_DIR)/kernel.o
 
 CC ?= gcc
 LD ?= ld
-CFLAGS := -std=c11 -O2 -Wall -Wextra -Werror -ffreestanding -fno-stack-protector -fno-pic -fno-pie -fno-asynchronous-unwind-tables -fno-unwind-tables -m64 -mno-red-zone -mno-sse -mno-sse2 -mno-mmx -msoft-float -mgeneral-regs-only -mcmodel=small
+CFLAGS := -std=c11 -O2 -Wall -Wextra -Werror -ffreestanding -fno-stack-protector -fno-pic -fno-pie -fno-asynchronous-unwind-tables -fno-unwind-tables -m64 -mno-red-zone -mno-sse -mno-sse2 -mno-mmx -msoft-float -mgeneral-regs-only -march=x86-64 -mno-bmi -mno-bmi2 -mcmodel=small
 ASFLAGS := -m64 -ffreestanding -fno-pic -fno-pie
 LDFLAGS := -nostdlib -z max-page-size=0x1000 -T kernel/x86_64/linker.ld
 
