@@ -180,14 +180,14 @@ static int page_table_translate_from_root(uint64_t root_physical,
     if ((pml4e & PAGE_ENTRY_PRESENT) == 0u) return 0;
     if ((pml4e & PAGE_ENTRY_LARGE) != 0u) return -1;
     const uint64_t pdpt_physical = pml4e & PAGE_ENTRY_ADDRESS_MASK;
-    if (pdpt_physical >= PHYSICAL_LIMIT) return -1;
+    if (pdpt_physical < FIRST_ALLOCATABLE_ADDRESS || pdpt_physical >= PHYSICAL_LIMIT) return -1;
     volatile uint64_t *pdpt = (volatile uint64_t *)(uintptr_t)pdpt_physical;
     const uint64_t pdpte = pdpt[i3];
     if ((pdpte & PAGE_ENTRY_PRESENT) == 0u) return 0;
     /* 1 GiB leaves are not emitted by this bootstrap; reject them explicitly. */
     if ((pdpte & PAGE_ENTRY_LARGE) != 0u) return -1;
     const uint64_t pd_physical = pdpte & PAGE_ENTRY_ADDRESS_MASK;
-    if (pd_physical >= PHYSICAL_LIMIT) return -1;
+    if (pd_physical < FIRST_ALLOCATABLE_ADDRESS || pd_physical >= PHYSICAL_LIMIT) return -1;
     volatile uint64_t *pd = (volatile uint64_t *)(uintptr_t)pd_physical;
     const uint64_t pde = pd[i2];
     if ((pde & PAGE_ENTRY_PRESENT) == 0u) return 0;
@@ -199,7 +199,7 @@ static int page_table_translate_from_root(uint64_t root_physical,
         return 1;
     }
     const uint64_t pt_physical = pde & PAGE_ENTRY_ADDRESS_MASK;
-    if (pt_physical >= PHYSICAL_LIMIT) return -1;
+    if (pt_physical < FIRST_ALLOCATABLE_ADDRESS || pt_physical >= PHYSICAL_LIMIT) return -1;
     volatile uint64_t *pt = (volatile uint64_t *)(uintptr_t)pt_physical;
     const uint64_t pte = pt[i1];
     if ((pte & PAGE_ENTRY_PRESENT) == 0u) return 0;
@@ -1097,6 +1097,32 @@ static int page_table_detached_4k_translation_validation_test(void)
         !page_table_detached_link_child(pd, i2, pt,
                                         PAGE_ENTRY_PRESENT | PAGE_ENTRY_WRITABLE))
         return 0;
+
+    /*
+     * Present entries must not direct the read-only walker outside the
+     * managed physical window. Each malformed intermediate address is
+     * rejected before it can be dereferenced; the output stays untouched.
+     */
+    translated = 0xfeedfacefeedfaceull;
+    root[i4] = PHYSICAL_LIMIT | PAGE_ENTRY_PRESENT | PAGE_ENTRY_WRITABLE;
+    if (page_table_translate_from_root(root, virtual_address, &translated) != -1 ||
+        translated != 0xfeedfacefeedfaceull) return 0;
+    root[i4] = (pdpt & PAGE_ENTRY_ADDRESS_MASK) |
+               PAGE_ENTRY_PRESENT | PAGE_ENTRY_WRITABLE;
+
+    volatile uint64_t *pdpt_table = (volatile uint64_t *)(uintptr_t)pdpt;
+    pdpt_table[i3] = PHYSICAL_LIMIT | PAGE_ENTRY_PRESENT | PAGE_ENTRY_WRITABLE;
+    if (page_table_translate_from_root(root, virtual_address, &translated) != -1 ||
+        translated != 0xfeedfacefeedfaceull) return 0;
+    pdpt_table[i3] = (pd & PAGE_ENTRY_ADDRESS_MASK) |
+                     PAGE_ENTRY_PRESENT | PAGE_ENTRY_WRITABLE;
+
+    volatile uint64_t *pd_table = (volatile uint64_t *)(uintptr_t)pd;
+    pd_table[i2] = PHYSICAL_LIMIT | PAGE_ENTRY_PRESENT | PAGE_ENTRY_WRITABLE;
+    if (page_table_translate_from_root(root, virtual_address, &translated) != -1 ||
+        translated != 0xfeedfacefeedfaceull) return 0;
+    pd_table[i2] = (pt & PAGE_ENTRY_ADDRESS_MASK) |
+                   PAGE_ENTRY_PRESENT | PAGE_ENTRY_WRITABLE;
 
     volatile uint64_t *leaf_table = (volatile uint64_t *)(uintptr_t)pt;
     leaf_table[i1] = leaf;
