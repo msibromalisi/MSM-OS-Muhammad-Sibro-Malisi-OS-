@@ -110,6 +110,104 @@ static void serial_write_string(const char *value)
 }
 
 
+
+struct interrupt_frame {
+    uint64_t instruction_pointer;
+    uint64_t code_segment;
+    uint64_t flags;
+    uint64_t stack_pointer;
+    uint64_t stack_segment;
+};
+
+struct idt_entry {
+    uint16_t offset_low;
+    uint16_t selector;
+    uint8_t ist;
+    uint8_t type_attributes;
+    uint16_t offset_middle;
+    uint32_t offset_high;
+    uint32_t reserved;
+} __attribute__((packed));
+
+struct idt_pointer {
+    uint16_t limit;
+    uint64_t base;
+} __attribute__((packed));
+
+static struct idt_entry exception_idt[256] __attribute__((aligned(16)));
+
+static void idt_set_gate(uint8_t vector, uintptr_t handler)
+{
+    struct idt_entry *entry = &exception_idt[vector];
+    entry->offset_low = (uint16_t)(handler & 0xffffu);
+    entry->selector = 0x08u;
+    entry->ist = 0u;
+    entry->type_attributes = 0x8eu;
+    entry->offset_middle = (uint16_t)((handler >> 16u) & 0xffffu);
+    entry->offset_high = (uint32_t)(handler >> 32u);
+    entry->reserved = 0u;
+}
+
+static __attribute__((noreturn)) void exception_halt(uint32_t code)
+{
+    outl(0x00f4, code);
+    for (;;) {
+        __asm__ volatile ("cli; hlt");
+    }
+}
+
+static __attribute__((interrupt))
+void exception_invalid_opcode(struct interrupt_frame *frame)
+{
+    (void)frame;
+    serial_write_string("MSM_OS_X86_64_EXCEPTION_UD\n");
+    exception_halt(0x23u);
+}
+
+static __attribute__((interrupt))
+void exception_double_fault(struct interrupt_frame *frame, uint64_t error_code)
+{
+    (void)frame;
+    (void)error_code;
+    serial_write_string("MSM_OS_X86_64_EXCEPTION_DF\n");
+    exception_halt(0x22u);
+}
+
+static __attribute__((interrupt))
+void exception_general_protection(struct interrupt_frame *frame, uint64_t error_code)
+{
+    (void)frame;
+    (void)error_code;
+    serial_write_string("MSM_OS_X86_64_EXCEPTION_GP\n");
+    exception_halt(0x21u);
+}
+
+static __attribute__((interrupt))
+void exception_page_fault(struct interrupt_frame *frame, uint64_t error_code)
+{
+    (void)frame;
+    (void)error_code;
+    uint64_t fault_address;
+    __asm__ volatile ("mov %%cr2, %0" : "=r"(fault_address));
+    (void)fault_address;
+    serial_write_string("MSM_OS_X86_64_EXCEPTION_PF\n");
+    exception_halt(0x20u);
+}
+
+static void exception_idt_initialize(void)
+{
+    idt_set_gate(6u, (uintptr_t)exception_invalid_opcode);
+    idt_set_gate(8u, (uintptr_t)exception_double_fault);
+    idt_set_gate(13u, (uintptr_t)exception_general_protection);
+    idt_set_gate(14u, (uintptr_t)exception_page_fault);
+
+    const struct idt_pointer pointer = {
+        .limit = (uint16_t)(sizeof(exception_idt) - 1u),
+        .base = (uint64_t)(uintptr_t)exception_idt
+    };
+    __asm__ volatile ("lidt %0" : : "m"(pointer) : "memory");
+}
+
 static int multiboot2_information_valid(uint32_t information_address)
 {
     if ((information_address & 7u) != 0u ||
@@ -430,6 +528,8 @@ __attribute__((noreturn))
 void kernel_main(uint32_t multiboot_information_address)
 {
     serial_initialize();
+    exception_idt_initialize();
+    serial_write_string("MSM_OS_X86_64_EXCEPTION_IDT_READY\n");
     serial_write_string("MSM OS x86-64: kernel native aktif.\n");
     serial_write_string("MSM_OS_X86_64_MB2_VALIDATE_BEGIN\n");
 
