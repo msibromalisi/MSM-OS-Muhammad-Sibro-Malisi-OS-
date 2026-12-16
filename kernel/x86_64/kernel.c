@@ -1107,15 +1107,15 @@ static int page_table_detached_4k_translation_validation_test(void)
     uint64_t effective_flags = 0xfeedfacefeedfaceull;
 
     if (root == 0u || pdpt == 0u || pd == 0u || pt == 0u || data == 0u ||
-        !page_table_leaf_entry_build(data, PAGE_ENTRY_PRESENT | PAGE_ENTRY_WRITABLE, &leaf))
+        !page_table_leaf_entry_build(data, PAGE_ENTRY_PRESENT | PAGE_ENTRY_WRITABLE | PAGE_ENTRY_USER, &leaf))
         return 0;
 
     if (!page_table_detached_link_child(root, i4, pdpt,
-                                        PAGE_ENTRY_PRESENT | PAGE_ENTRY_WRITABLE) ||
+                                        PAGE_ENTRY_PRESENT | PAGE_ENTRY_WRITABLE | PAGE_ENTRY_USER) ||
         !page_table_detached_link_child(pdpt, i3, pd,
-                                        PAGE_ENTRY_PRESENT | PAGE_ENTRY_WRITABLE) ||
+                                        PAGE_ENTRY_PRESENT | PAGE_ENTRY_WRITABLE | PAGE_ENTRY_USER) ||
         !page_table_detached_link_child(pd, i2, pt,
-                                        PAGE_ENTRY_PRESENT | PAGE_ENTRY_WRITABLE))
+                                        PAGE_ENTRY_PRESENT | PAGE_ENTRY_WRITABLE | PAGE_ENTRY_USER))
         return 0;
 
     /*
@@ -1151,16 +1151,27 @@ static int page_table_detached_4k_translation_validation_test(void)
         translated != data + (virtual_address & 0xfffull))
         return 0;
 
-    /* Effective permissions are the intersection of all present levels. */
+    /* Effective permissions are the intersection of every present level. */
     effective_flags = 0xfeedfacefeedfaceull;
     if (page_table_translate_access_from_root(root, virtual_address, &translated,
                                               &effective_flags) != 1 ||
-        effective_flags != PAGE_ENTRY_PRESENT) return 0;
+        effective_flags != (PAGE_ENTRY_PRESENT | PAGE_ENTRY_WRITABLE | PAGE_ENTRY_USER))
+        return 0;
+
+    /* A supervisor-only ancestor removes USER from the effective result. */
+    root_table[i4] &= ~PAGE_ENTRY_USER;
+    effective_flags = 0xfeedfacefeedfaceull;
+    if (page_table_translate_access_from_root(root, virtual_address, &translated,
+                                              &effective_flags) != 1 ||
+        effective_flags != (PAGE_ENTRY_PRESENT | PAGE_ENTRY_WRITABLE)) return 0;
+    root_table[i4] |= PAGE_ENTRY_USER;
+
+    /* A read-only ancestor removes WRITABLE from the effective result. */
     root_table[i4] &= ~PAGE_ENTRY_WRITABLE;
     effective_flags = 0xfeedfacefeedfaceull;
     if (page_table_translate_access_from_root(root, virtual_address, &translated,
                                               &effective_flags) != 1 ||
-        effective_flags != PAGE_ENTRY_PRESENT) return 0;
+        effective_flags != (PAGE_ENTRY_PRESENT | PAGE_ENTRY_USER)) return 0;
     root_table[i4] |= PAGE_ENTRY_WRITABLE;
 
     /* A non-present leaf preserves both caller-owned output values. */
