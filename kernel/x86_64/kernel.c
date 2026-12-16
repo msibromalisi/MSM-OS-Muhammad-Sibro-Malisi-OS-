@@ -808,12 +808,15 @@ static int page_table_page_allocator_validation_test(void)
         if (a[i] != 0u || b[i] != 0u) return 0;
     }
 
-    /* A regular PMM page must never be treated as a page-table page. */
-    volatile uint64_t *ordinary = (volatile uint64_t *)(uintptr_t)(FIRST_ALLOCATABLE_ADDRESS + PAGE_SIZE);
+    /* A regular PMM allocation must not be zeroed or freed as a page-table page. */
+    const uint64_t ordinary_physical = physical_page_allocate();
+    if (ordinary_physical == 0u) return 0;
+    volatile uint64_t *ordinary = (volatile uint64_t *)(uintptr_t)ordinary_physical;
     const uint64_t ordinary_pattern = 0x1122334455667788ull;
     ordinary[0] = ordinary_pattern;
-    if (page_table_page_release(FIRST_ALLOCATABLE_ADDRESS + PAGE_SIZE) ||
-        ordinary[0] != ordinary_pattern) return 0;
+    if (page_table_page_release(ordinary_physical) ||
+        ordinary[0] != ordinary_pattern ||
+        !physical_page_free(ordinary_physical)) return 0;
 
     a[0] = PAGE_ENTRY_PRESENT | PAGE_ENTRY_WRITABLE;
     if (!page_table_page_release(first) || a[0] != 0u ||
