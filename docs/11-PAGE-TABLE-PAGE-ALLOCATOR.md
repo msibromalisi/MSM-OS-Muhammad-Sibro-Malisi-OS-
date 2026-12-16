@@ -21,3 +21,14 @@ Menyediakan halaman fisik 4 KiB yang bersih untuk digunakan sebagai struktur pag
 
 ## Gerbang validasi
 CI harus lulus build ELF64, validasi Multiboot2, pembuatan ISO, pemeriksaan baseline x86-64, dan QEMU smoke test yang menemukan sentinel `MSM_OS_X86_64_PAGE_TABLE_ALLOC_OK`.
+
+
+## Hierarki terlepas (detached) — tahap awal
+
+- `page_table_detached_link_child()` menghubungkan halaman anak yang terdaftar ke slot tabel induk yang terdaftar, hanya jika slot masih nol dan anak belum memiliki induk.
+- `page_table_detached_unlink_child()` memutus hubungan setelah memverifikasi bahwa slot induk menunjuk ke alamat anak yang diminta.
+- Bitmap referensi mencegah pelepasan halaman anak selama masih terhubung.
+- Halaman induk yang masih memiliki entri non-nol tidak dapat dilepas; caller harus melepas hubungan dan mengosongkan slot terlebih dahulu.
+- Pengujian mencakup link, penolakan link ganda, indeks di luar batas, penolakan halaman PMM biasa, penolakan release saat direferensikan, unlink, dan penolakan release tabel induk yang masih berisi entri.
+
+API ini hanya membangun/mengubah hierarki yang belum aktif. API tidak mengubah root PML4 aktif, CR3, mapping virtual yang sedang berjalan, atau TLB. Ini bukan implementasi map/unmap virtual umum dan belum aman untuk SMP.
