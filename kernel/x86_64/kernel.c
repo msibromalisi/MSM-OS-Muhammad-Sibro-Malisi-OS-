@@ -121,6 +121,76 @@ static int page_table_leaf_entry_validation_test(void)
     return !page_table_leaf_entry_build(0x00200000ull, PAGE_ENTRY_PRESENT, (uint64_t *)0);
 }
 
+/* Bootstrap exports the active, identity-mapped four-level root table. */
+extern uint8_t page_map_level_4_table[];
+#define PAGE_ENTRY_LARGE 0x080ull
+#define PAGE_2M_MASK 0x000fffffffe00000ull
+#define PAGE_1G_RESERVED_LOW_MASK 0x000000003fffe000ull
+#define PAGE_2M_RESERVED_LOW_MASK 0x00000000001fe000ull
+
+/*
+ * Translate through the bootstrap's identity-mapped page-table pages.
+ * Returns 1 for mapped, 0 for not-present, and -1 for invalid metadata.
+ * This is read-only: it never allocates, edits, or invalidates page tables.
+ */
+static int page_table_translate(uint64_t virtual_address, uint64_t *physical_out)
+{
+    if (physical_out == (uint64_t *)0 || !virtual_address_is_canonical(virtual_address)) return -1;
+    const uint64_t root_physical = (uint64_t)(uintptr_t)page_map_level_4_table;
+    if (root_physical >= PHYSICAL_LIMIT || !virtual_address_is_page_aligned(root_physical)) return -1;
+    volatile uint64_t *pml4 = (volatile uint64_t *)(uintptr_t)root_physical;
+    const uint32_t i4 = (uint32_t)((virtual_address >> 39u) & 0x1ffu);
+    const uint32_t i3 = (uint32_t)((virtual_address >> 30u) & 0x1ffu);
+    const uint32_t i2 = (uint32_t)((virtual_address >> 21u) & 0x1ffu);
+    const uint32_t i1 = (uint32_t)((virtual_address >> 12u) & 0x1ffu);
+    const uint64_t pml4e = pml4[i4];
+    if ((pml4e & PAGE_ENTRY_PRESENT) == 0u) return 0;
+    if ((pml4e & PAGE_ENTRY_LARGE) != 0u) return -1;
+    const uint64_t pdpt_physical = pml4e & PAGE_ENTRY_ADDRESS_MASK;
+    if (pdpt_physical >= PHYSICAL_LIMIT) return -1;
+    volatile uint64_t *pdpt = (volatile uint64_t *)(uintptr_t)pdpt_physical;
+    const uint64_t pdpte = pdpt[i3];
+    if ((pdpte & PAGE_ENTRY_PRESENT) == 0u) return 0;
+    /* 1 GiB leaves are not emitted by this bootstrap; reject them explicitly. */
+    if ((pdpte & PAGE_ENTRY_LARGE) != 0u) return -1;
+    const uint64_t pd_physical = pdpte & PAGE_ENTRY_ADDRESS_MASK;
+    if (pd_physical >= PHYSICAL_LIMIT) return -1;
+    volatile uint64_t *pd = (volatile uint64_t *)(uintptr_t)pd_physical;
+    const uint64_t pde = pd[i2];
+    if ((pde & PAGE_ENTRY_PRESENT) == 0u) return 0;
+    if ((pde & PAGE_ENTRY_LARGE) != 0u) {
+        if ((pde & PAGE_2M_RESERVED_LOW_MASK) != 0u) return -1;
+        const uint64_t translated = (pde & PAGE_2M_MASK) | (virtual_address & 0x1fffffull);
+        if (translated >= PHYSICAL_LIMIT) return -1;
+        *physical_out = translated;
+        return 1;
+    }
+    const uint64_t pt_physical = pde & PAGE_ENTRY_ADDRESS_MASK;
+    if (pt_physical >= PHYSICAL_LIMIT) return -1;
+    volatile uint64_t *pt = (volatile uint64_t *)(uintptr_t)pt_physical;
+    const uint64_t pte = pt[i1];
+    if ((pte & PAGE_ENTRY_PRESENT) == 0u) return 0;
+    const uint64_t translated = (pte & PAGE_ENTRY_ADDRESS_MASK) | (virtual_address & 0xfffull);
+    if (translated >= PHYSICAL_LIMIT) return -1;
+    *physical_out = translated;
+    return 1;
+}
+
+static int page_table_walk_validation_test(void)
+{
+    uint64_t physical = 0xfeedfacefeedfaceull;
+    const uint64_t probes[] = { 0x00100000ull, 0x001fffffull, 0x00200000ull, 0x003fffffull, 0x3fffffffull };
+    for (uint32_t i = 0u; i < (uint32_t)(sizeof(probes) / sizeof(probes[0])); ++i) {
+        physical = 0xfeedfacefeedfaceull;
+        if (page_table_translate(probes[i], &physical) != 1 || physical != probes[i]) return 0;
+    }
+    physical = 0xfeedfacefeedfaceull;
+    if (page_table_translate(0x40000000ull, &physical) != 0 || physical != 0xfeedfacefeedfaceull) return 0;
+    if (page_table_translate(0x0000800000000000ull, &physical) != -1) return 0;
+    if (page_table_translate(0x00100000ull, (uint64_t *)0) != -1) return 0;
+    return 1;
+}
+
 static inline void outb(uint16_t port, uint8_t value)
 {
     __asm__ volatile ("outb %0, %1" : : "a"(value), "Nd"(port) : "memory");
@@ -664,6 +734,12 @@ void kernel_main(uint32_t multiboot_information_address)
         qemu_debug_exit(0x11u);
     }
     serial_write_string("MSM_OS_X86_64_VMM_ENTRY_OK\n");
+
+    if (!page_table_walk_validation_test()) {
+        serial_write_string("MSM_OS_X86_64_VMM_WALK_FAIL\n");
+        qemu_debug_exit(0x11u);
+    }
+    serial_write_string("MSM_OS_X86_64_VMM_WALK_OK\n");
 
     const uint64_t page_a = physical_page_allocate();
     const uint64_t page_b = physical_page_allocate();

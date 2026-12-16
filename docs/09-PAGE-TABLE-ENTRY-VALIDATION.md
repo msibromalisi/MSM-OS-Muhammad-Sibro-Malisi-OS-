@@ -18,4 +18,4 @@ Smoke test kernel memeriksa dua kombinasi entry valid, lalu menolak entry tanpa 
 
 ## Batasan
 
-Ini bukan VMM lengkap. Belum ada page-table walk, alokasi/pelepasan tabel, map/unmap, proteksi halaman, invalidasi TLB, address space proses, atau direct map. Implementasi mapping harus menunggu desain kepemilikan tabel dan validasi jalur akses fisik yang aman.
+Page-table walk read-only kini tersedia untuk root tabel aktif yang diekspor bootstrap. Walker memeriksa alamat canonical, status Present, batas alamat fisik setiap tabel, dan leaf 2 MiB; leaf 1 GiB sengaja ditolak karena belum dibuat bootstrap. Smoke test memeriksa beberapa alamat identity-mapped, batas 1 GiB, alamat non-canonical, dan output yang tidak berubah saat unmapped.\n\nIni belum VMM lengkap. Belum ada alokasi/pelepasan tabel, map/unmap, proteksi halaman, invalidasi TLB, address space proses, atau direct map. Implementasi mapping harus menunggu desain kepemilikan tabel dan validasi jalur akses fisik yang aman.
