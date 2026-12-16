@@ -660,10 +660,10 @@ void kernel_main(uint32_t multiboot_information_address)
     serial_write_string("MSM_OS_X86_64_VMM_ADDRESS_OK\n");
 
     if (!page_table_leaf_entry_validation_test()) {
-        serial_write_string("MSM_OS_X86_64_VMM_ENTRY_FAIL\\n");
+        serial_write_string("MSM_OS_X86_64_VMM_ENTRY_FAIL\n");
         qemu_debug_exit(0x11u);
     }
-    serial_write_string("MSM_OS_X86_64_VMM_ENTRY_OK\\n");
+    serial_write_string("MSM_OS_X86_64_VMM_ENTRY_OK\n");
 
     const uint64_t page_a = physical_page_allocate();
     const uint64_t page_b = physical_page_allocate();
