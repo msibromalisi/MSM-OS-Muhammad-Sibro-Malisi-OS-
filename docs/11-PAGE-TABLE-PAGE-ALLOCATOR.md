@@ -32,3 +32,8 @@ CI harus lulus build ELF64, validasi Multiboot2, pembuatan ISO, pemeriksaan base
 - Pengujian mencakup link, penolakan link ganda, indeks di luar batas, penolakan halaman PMM biasa, penolakan release saat direferensikan, unlink, dan penolakan release tabel induk yang masih berisi entri.
 
 API ini hanya membangun/mengubah relasi satu tingkat yang belum aktif. API tidak mengubah root PML4 aktif, CR3, mapping virtual yang sedang berjalan, atau TLB. Ini bukan implementasi map/unmap virtual umum dan belum aman untuk SMP.
+
+
+## Kepemilikan relasi parent yang eksak
+
+Registry detached kini menyimpan identitas parent (indeks halaman parent + 1) dan indeks slot untuk setiap child. Nilai nol berarti tidak ada parent. Operasi unlink wajib cocok pada ketiga hal: child, parent, dan slot; entri duplikat yang dimanipulasi di parent lain tidak dapat melepas proteksi child. Metadata dihapus hanya setelah slot parent dikosongkan. Biaya metadata tetap dan eksplisit: 4 byte indeks parent serta 2 byte indeks slot per halaman fisik yang dikelola (sekitar 1,5 MiB untuk jendela 1 GiB), di luar bitmap. Ini masih prototipe satu tingkat, single-CPU, dan detached; belum ada map/unmap aktif atau SMP.
