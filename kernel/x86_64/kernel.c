@@ -481,6 +481,13 @@ static int page_table_parent_relation_matches(uint32_t child_page,
            page_table_parent_slot[child_page] == (uint16_t)slot;
 }
 
+/* The fast reference bitmap and exact parent metadata must never disagree. */
+static int page_table_parent_metadata_consistent(uint32_t page_index)
+{
+    return page_table_page_is_referenced(page_index) ==
+           (page_table_parent_page_plus_one[page_index] != 0u);
+}
+
 static int page_is_owned(uint32_t page_index)
 {
     return (physical_page_owned_bitmap[page_index >> 3u] & (uint8_t)(1u << (page_index & 7u))) != 0u;
@@ -815,6 +822,7 @@ static int page_table_page_release(uint64_t physical)
 
     const uint32_t page = (uint32_t)(physical >> PAGE_SHIFT);
     if (page >= PHYSICAL_PAGE_COUNT || !page_table_page_is_registered(page) ||
+        !page_table_parent_metadata_consistent(page) ||
         page_table_page_is_referenced(page) || !page_is_owned(page) ||
         !page_is_allocated(page) || physical_pages_allocated == 0u) return 0;
 
@@ -854,6 +862,8 @@ static int page_table_detached_link_child(uint64_t parent_physical,
     const uint32_t child_page = (uint32_t)(child_physical >> PAGE_SHIFT);
     if (!page_table_page_is_registered(parent_page) ||
         !page_table_page_is_registered(child_page) ||
+        !page_table_parent_metadata_consistent(parent_page) ||
+        !page_table_parent_metadata_consistent(child_page) ||
         page_table_page_is_referenced(child_page) ||
         !page_is_owned(parent_page) || !page_is_allocated(parent_page) ||
         !page_is_owned(child_page) || !page_is_allocated(child_page))
@@ -866,6 +876,7 @@ static int page_table_detached_link_child(uint64_t parent_physical,
     uint32_t ancestor_page = parent_page;
     for (uint32_t depth = 0u; depth < PHYSICAL_PAGE_COUNT; ++depth) {
         if (ancestor_page == child_page) return 0;
+        if (!page_table_parent_metadata_consistent(ancestor_page)) return 0;
         const uint32_t ancestor_parent_plus_one =
             page_table_parent_page_plus_one[ancestor_page];
         if (ancestor_parent_plus_one == 0u) break;
@@ -917,6 +928,8 @@ static int page_table_detached_unlink_child(uint64_t parent_physical,
     const uint32_t child_page = (uint32_t)(child_physical >> PAGE_SHIFT);
     if (!page_table_page_is_registered(parent_page) ||
         !page_table_page_is_registered(child_page) ||
+        !page_table_parent_metadata_consistent(parent_page) ||
+        !page_table_parent_metadata_consistent(child_page) ||
         !page_table_page_is_referenced(child_page) ||
         !page_table_parent_relation_matches(child_page, parent_page, index) ||
         !page_is_owned(parent_page) || !page_is_allocated(parent_page) ||
@@ -971,6 +984,12 @@ static int page_table_page_allocator_validation_test(void)
     if (page_table_page_release(ordinary_physical) ||
         ordinary[0] != ordinary_pattern) return 0;
 
+    /* Reject stale reference bits before trusting parent metadata. */
+    page_table_page_set_referenced((uint32_t)(first >> PAGE_SHIFT));
+    if (page_table_detached_link_child(first, 7u, second, PAGE_ENTRY_PRESENT) ||
+        page_table_page_is_referenced((uint32_t)(first >> PAGE_SHIFT)) == 0) return 0;
+    page_table_page_clear_referenced((uint32_t)(first >> PAGE_SHIFT));
+
     /* Build and tear down a detached parent-child link without touching CR3. */
     if (!page_table_detached_link_child(first, 7u, second,
                                         PAGE_ENTRY_PRESENT | PAGE_ENTRY_WRITABLE) ||
@@ -981,6 +1000,11 @@ static int page_table_page_allocator_validation_test(void)
         page_table_detached_link_child(first, 512u, second, PAGE_ENTRY_PRESENT) ||
         page_table_detached_link_child(first, 8u, ordinary_physical, PAGE_ENTRY_PRESENT) ||
         page_table_detached_unlink_child(first, 8u, second)) return 0;
+
+    /* A missing fast-reference bit must not permit a stale ancestor link. */
+    page_table_page_clear_referenced((uint32_t)(second >> PAGE_SHIFT));
+    if (page_table_detached_link_child(second, 3u, third, PAGE_ENTRY_PRESENT)) return 0;
+    page_table_page_set_referenced((uint32_t)(second >> PAGE_SHIFT));
 
     /* Build a real three-level detached hierarchy and reject an ancestor cycle. */
     if (!page_table_detached_link_child(second, 3u, third, PAGE_ENTRY_PRESENT) ||
