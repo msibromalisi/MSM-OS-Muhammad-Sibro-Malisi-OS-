@@ -38,3 +38,6 @@ Periksa issue, pull request, dan perubahan yang sedang berjalan sebelum mengubah
 ## Sasaran rilis
 
 ISO x86-64 baru dapat disebut siap instalasi setelah build bersih, validasi ELF, pembuatan ISO, boot QEMU dengan bukti serial/sentinel, checksum, dan pengujian instalasi terverifikasi. Dukungan ARM64 dan perangkat bergerak dinilai melalui gerbang terpisah.
+
+
+Tahap VMM berikutnya: allocator halaman khusus untuk struktur page table telah ditambahkan sebagai fondasi; halaman dialokasikan dari PMM, dibersihkan menjadi 512 entri nol, dan dapat dilepas kembali. API ini belum memasang struktur baru ke CR3 atau mengubah mapping aktif.

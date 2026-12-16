@@ -734,6 +734,67 @@ static int physical_page_free(uint64_t physical_address)
     return 1;
 }
 
+
+/*
+ * Allocate one zeroed page for future paging structures. The bootstrap
+ * identity-maps the managed physical window, so this pointer is usable
+ * without changing CR3 or the active page tables.
+ */
+static uint64_t page_table_page_allocate(void)
+{
+    const uint64_t physical = physical_page_allocate();
+    if (physical == 0u || physical >= PHYSICAL_LIMIT ||
+        (physical & ((uint64_t)PAGE_SIZE - 1u)) != 0u) {
+        if (physical != 0u) (void)physical_page_free(physical);
+        return 0u;
+    }
+
+    volatile uint64_t *entries = (volatile uint64_t *)(uintptr_t)physical;
+    for (uint32_t i = 0u; i < 512u; ++i) entries[i] = 0u;
+    return physical;
+}
+
+/* Zero before release so stale paging entries cannot be reused accidentally. */
+static int page_table_page_release(uint64_t physical)
+{
+    if (physical < FIRST_ALLOCATABLE_ADDRESS || physical >= PHYSICAL_LIMIT ||
+        (physical & ((uint64_t)PAGE_SIZE - 1u)) != 0u) return 0;
+
+    const uint32_t page = (uint32_t)(physical >> PAGE_SHIFT);
+    if (page >= PHYSICAL_PAGE_COUNT || !page_is_owned(page) ||
+        !page_is_allocated(page) || physical_pages_allocated == 0u) return 0;
+
+    volatile uint64_t *entries = (volatile uint64_t *)(uintptr_t)physical;
+    for (uint32_t i = 0u; i < 512u; ++i) entries[i] = 0u;
+    return physical_page_free(physical);
+}
+
+static int page_table_page_allocator_validation_test(void)
+{
+    const uint32_t allocated_before = physical_pages_allocated;
+    const uint64_t first = page_table_page_allocate();
+    const uint64_t second = page_table_page_allocate();
+
+    if (first == 0u || second == 0u || first == second ||
+        (first & ((uint64_t)PAGE_SIZE - 1u)) != 0u ||
+        (second & ((uint64_t)PAGE_SIZE - 1u)) != 0u ||
+        physical_pages_allocated != allocated_before + 2u) return 0;
+
+    volatile uint64_t *a = (volatile uint64_t *)(uintptr_t)first;
+    volatile uint64_t *b = (volatile uint64_t *)(uintptr_t)second;
+    for (uint32_t i = 0u; i < 512u; ++i) {
+        if (a[i] != 0u || b[i] != 0u) return 0;
+    }
+
+    a[0] = PAGE_ENTRY_PRESENT | PAGE_ENTRY_WRITABLE;
+    if (!page_table_page_release(first) || a[0] != 0u ||
+        page_table_page_release(first) ||
+        !page_table_page_release(second) ||
+        physical_pages_allocated != allocated_before ||
+        !physical_memory_accounting_valid()) return 0;
+    return 1;
+}
+
 __attribute__((noreturn))
 void kernel_main(uint32_t multiboot_information_address)
 {
@@ -816,6 +877,12 @@ void kernel_main(uint32_t multiboot_information_address)
         qemu_debug_exit(0x11u);
     }
     serial_write_string("MSM_OS_X86_64_PMM_FREE_OK\n");
+
+    if (!page_table_page_allocator_validation_test()) {
+        serial_write_string("MSM_OS_X86_64_PAGE_TABLE_ALLOC_FAIL\n");
+        qemu_debug_exit(0x11u);
+    }
+    serial_write_string("MSM_OS_X86_64_PAGE_TABLE_ALLOC_OK\n");
     serial_write_string("MSM_OS_X86_64_PMM_ACCOUNTING_OK\n");
     serial_write_string("MSM_OS_X86_64_PMM_OK\n");
     serial_write_string("MSM_OS_X86_64_BOOT_OK\n");
