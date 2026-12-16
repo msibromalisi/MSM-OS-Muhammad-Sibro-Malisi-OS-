@@ -29,7 +29,7 @@ set -e
 
 cat "$LOG" 2>/dev/null || true
 
-for sentinel in MSM_OS_X86_64_MEMORY_MAP_OK MSM_OS_X86_64_VMM_ADDRESS_OK MSM_OS_X86_64_VMM_ENTRY_OK MSM_OS_X86_64_VMM_WALK_OK MSM_OS_X86_64_PMM_ACCOUNTING_OK MSM_OS_X86_64_PMM_OK MSM_OS_X86_64_BOOT_OK; do
+for sentinel in MSM_OS_X86_64_MEMORY_MAP_OK MSM_OS_X86_64_VMM_ADDRESS_OK MSM_OS_X86_64_VMM_ENTRY_OK MSM_OS_X86_64_VMM_WALK_OK MSM_OS_X86_64_PMM_FREE_OK MSM_OS_X86_64_PMM_ACCOUNTING_OK MSM_OS_X86_64_PMM_OK MSM_OS_X86_64_BOOT_OK; do
   if ! grep -Fq "$sentinel" "$LOG"; then
     echo "[GAGAL] Sentinel $sentinel tidak ditemukan (exit code $status)."
     tail -n 100 "$DEBUG" 2>/dev/null || true
