@@ -1103,12 +1103,13 @@ static int page_table_detached_4k_translation_validation_test(void)
      * managed physical window. Each malformed intermediate address is
      * rejected before it can be dereferenced; the output stays untouched.
      */
+    volatile uint64_t *root_table = (volatile uint64_t *)(uintptr_t)root;
     translated = 0xfeedfacefeedfaceull;
-    root[i4] = PHYSICAL_LIMIT | PAGE_ENTRY_PRESENT | PAGE_ENTRY_WRITABLE;
+    root_table[i4] = PHYSICAL_LIMIT | PAGE_ENTRY_PRESENT | PAGE_ENTRY_WRITABLE;
     if (page_table_translate_from_root(root, virtual_address, &translated) != -1 ||
         translated != 0xfeedfacefeedfaceull) return 0;
-    root[i4] = (pdpt & PAGE_ENTRY_ADDRESS_MASK) |
-               PAGE_ENTRY_PRESENT | PAGE_ENTRY_WRITABLE;
+    root_table[i4] = (pdpt & PAGE_ENTRY_ADDRESS_MASK) |
+                     PAGE_ENTRY_PRESENT | PAGE_ENTRY_WRITABLE;
 
     volatile uint64_t *pdpt_table = (volatile uint64_t *)(uintptr_t)pdpt;
     pdpt_table[i3] = PHYSICAL_LIMIT | PAGE_ENTRY_PRESENT | PAGE_ENTRY_WRITABLE;
