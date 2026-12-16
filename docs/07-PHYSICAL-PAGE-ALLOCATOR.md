@@ -38,3 +38,8 @@ Jika berhasil, kernel menulis `MSM_OS_X86_64_PMM_OK`. Jika gagal, kernel menulis
 ## Gerbang penerimaan
 
 Perubahan hanya dinyatakan lulus setelah CI melakukan build bersih, validasi ELF/Multiboot2, pembuatan ISO, boot QEMU, menemukan sentinel memory map dan PMM, serta memverifikasi debug-exit sukses.
+
+
+## Validasi konsistensi bitmap
+
+Boot smoke test juga melakukan satu pemindaian diagnostik terhadap seluruh bitmap 1 GiB. Jumlah bit bebas harus sama dengan `physical_pages_available`, tidak boleh ada halaman di bawah 1 MiB yang berstatus bebas, dan allocation hint harus berada dalam rentang halaman yang dapat dikelola. Jika pemeriksaan gagal, kernel mengeluarkan sentinel PMM gagal dan menghentikan boot. Pemindaian ini hanya untuk validasi saat boot, bukan jalur alokasi normal.
