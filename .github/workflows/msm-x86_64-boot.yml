@@ -40,7 +40,7 @@ jobs:
           echo "=== compiler target ==="
           cc -Q --help=target | grep -E 'march=|mbmi2|mbmi '
           echo "=== reject BMI2 instructions in kernel ==="
-          if objdump -d -Mintel build/msm-kernel.elf | grep -E '\\b(shlx|shrx|sarx|mulx|rorx|bzhi|pdep|pext)\\b'; then
+          if objdump -d -Mintel build/msm-kernel.elf | grep -E '\b(shlx|shrx|sarx|mulx|rorx|bzhi|pdep|pext)\b'; then
             echo "ERROR: kernel contains BMI2 instructions unsupported by baseline x86-64."
             exit 1
           fi
