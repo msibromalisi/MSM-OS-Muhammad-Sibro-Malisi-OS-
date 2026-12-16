@@ -37,3 +37,8 @@ API ini hanya membangun/mengubah relasi satu tingkat yang belum aktif. API tidak
 ## Kepemilikan relasi parent yang eksak
 
 Registry detached kini menyimpan identitas parent (indeks halaman parent + 1) dan indeks slot untuk setiap child. Nilai nol berarti tidak ada parent. Operasi unlink wajib cocok pada ketiga hal: child, parent, dan slot; entri duplikat yang dimanipulasi di parent lain tidak dapat melepas proteksi child. Metadata dihapus hanya setelah slot parent dikosongkan. Biaya metadata tetap dan eksplisit: 4 byte indeks parent serta 2 byte indeks slot per halaman fisik yang dikelola (sekitar 1,5 MiB untuk jendela 1 GiB), di luar bitmap. Ini masih prototipe satu tingkat, single-CPU, dan detached; belum ada map/unmap aktif atau SMP.
+
+
+## Hierarki detached bertingkat
+
+API detached mendukung relasi parent-child bertingkat dengan satu parent per child. Sebelum link, implementasi menelusuri rantai ancestor parent dan memverifikasi setiap edge terhadap metadata parent/slot serta entri page table yang benar. Link ditolak jika child adalah ancestor, rantai metadata rusak, atau batas jumlah halaman terlampaui. Unlink hanya diizinkan ketika tabel child kosong; subtree harus dilepas dari bawah ke atas agar tidak ada subtree yatim. Seluruh operasi tetap detached: belum mengubah CR3, tabel aktif, atau TLB. Registry masih single-CPU dan belum memiliki sinkronisasi SMP.
