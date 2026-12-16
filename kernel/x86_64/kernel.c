@@ -803,7 +803,10 @@ static int page_table_page_release(uint64_t physical)
         !page_is_allocated(page) || physical_pages_allocated == 0u) return 0;
 
     volatile uint64_t *entries = (volatile uint64_t *)(uintptr_t)physical;
-    for (uint32_t i = 0u; i < 512u; ++i) entries[i] = 0u;
+    /* Never free a table that still contains present or stale child entries. */
+    for (uint32_t i = 0u; i < 512u; ++i) {
+        if (entries[i] != 0u) return 0;
+    }
     if (!physical_page_free(physical)) return 0;
     page_table_page_unregister(page);
     return 1;
@@ -922,9 +925,14 @@ static int page_table_page_allocator_validation_test(void)
 
     ordinary[0] = ordinary_pattern;
     if (ordinary[0] != ordinary_pattern ||
-        !physical_page_free(ordinary_physical) ||
-        !page_table_page_release(first) || a[0] != 0u ||
-        page_table_page_release(first) ||
+        !physical_page_free(ordinary_physical)) return 0;
+
+    /* A non-empty parent cannot be released; clear its entry explicitly first. */
+    a[0] = PAGE_ENTRY_PRESENT | PAGE_ENTRY_WRITABLE;
+    if (page_table_page_release(first) || a[0] != (PAGE_ENTRY_PRESENT | PAGE_ENTRY_WRITABLE))
+        return 0;
+    a[0] = 0u;
+    if (!page_table_page_release(first) || page_table_page_release(first) ||
         physical_pages_allocated != allocated_before ||
         !physical_memory_accounting_valid()) return 0;
     return 1;
