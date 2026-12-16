@@ -54,6 +54,35 @@ static uint32_t physical_pages_available;
 static uint32_t physical_pages_allocated;
 static uint32_t physical_page_allocation_hint;
 
+/*
+ * The bootstrap uses four-level paging with 48-bit canonical virtual
+ * addresses. Keep this independent from physical-memory limits.
+ */
+static int virtual_address_is_canonical(uint64_t address)
+{
+    const uint64_t upper = address >> 48u;
+    const uint64_t sign = (address >> 47u) & 1u;
+    return sign == 0u ? upper == 0u : upper == 0xffffu;
+}
+
+static int virtual_address_is_page_aligned(uint64_t address)
+{
+    return (address & ((uint64_t)PAGE_SIZE - 1u)) == 0u;
+}
+
+static int virtual_memory_address_validation_test(void)
+{
+    return virtual_address_is_canonical(0x0000000000000000ull) &&
+           virtual_address_is_canonical(0x00007fffffffffffull) &&
+           virtual_address_is_canonical(0xffff800000000000ull) &&
+           virtual_address_is_canonical(0xffffffffffffffffull) &&
+           !virtual_address_is_canonical(0x0000800000000000ull) &&
+           !virtual_address_is_canonical(0xffff7fffffffffffull) &&
+           virtual_address_is_page_aligned(0x0000000000001000ull) &&
+           virtual_address_is_page_aligned(0xffff800000001000ull) &&
+           !virtual_address_is_page_aligned(0x0000000000001001ull);
+}
+
 static inline void outb(uint16_t port, uint8_t value)
 {
     __asm__ volatile ("outb %0, %1" : : "a"(value), "Nd"(port) : "memory");
@@ -585,6 +614,12 @@ void kernel_main(uint32_t multiboot_information_address)
     serial_write_string("MSM_OS_X86_64_PMM_INIT_BEGIN\n");
     physical_memory_initialize(multiboot_information_address);
     serial_write_string("MSM_OS_X86_64_PMM_INIT_DONE\n");
+
+    if (!virtual_memory_address_validation_test()) {
+        serial_write_string("MSM_OS_X86_64_VMM_ADDRESS_FAIL\n");
+        qemu_debug_exit(0x11u);
+    }
+    serial_write_string("MSM_OS_X86_64_VMM_ADDRESS_OK\n");
 
     const uint64_t page_a = physical_page_allocate();
     const uint64_t page_b = physical_page_allocate();
