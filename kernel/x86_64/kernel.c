@@ -760,6 +760,10 @@ static int page_table_page_release(uint64_t physical)
     if (physical < FIRST_ALLOCATABLE_ADDRESS || physical >= PHYSICAL_LIMIT ||
         (physical & ((uint64_t)PAGE_SIZE - 1u)) != 0u) return 0;
 
+    const uint32_t page = (uint32_t)(physical >> PAGE_SHIFT);
+    if (page >= PHYSICAL_PAGE_COUNT || !page_is_owned(page) ||
+        !page_is_allocated(page) || physical_pages_allocated == 0u) return 0;
+
     volatile uint64_t *entries = (volatile uint64_t *)(uintptr_t)physical;
     for (uint32_t i = 0u; i < 512u; ++i) entries[i] = 0u;
     return physical_page_free(physical);
