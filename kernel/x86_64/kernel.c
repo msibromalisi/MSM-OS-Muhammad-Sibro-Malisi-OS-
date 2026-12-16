@@ -164,11 +164,13 @@ extern uint8_t page_map_level_4_table[];
  * Returns 1 for mapped, 0 for not-present, and -1 for invalid metadata.
  * This is read-only: it never allocates, edits, or invalidates page tables.
  */
-static int page_table_translate(uint64_t virtual_address, uint64_t *physical_out)
+static int page_table_translate_from_root(uint64_t root_physical,
+                                              uint64_t virtual_address,
+                                              uint64_t *physical_out)
 {
     if (physical_out == (uint64_t *)0 || !virtual_address_is_canonical(virtual_address)) return -1;
-    const uint64_t root_physical = (uint64_t)(uintptr_t)page_map_level_4_table;
-    if (root_physical >= PHYSICAL_LIMIT || !virtual_address_is_page_aligned(root_physical)) return -1;
+    if (root_physical < FIRST_ALLOCATABLE_ADDRESS || root_physical >= PHYSICAL_LIMIT ||
+        !virtual_address_is_page_aligned(root_physical)) return -1;
     volatile uint64_t *pml4 = (volatile uint64_t *)(uintptr_t)root_physical;
     const uint32_t i4 = (uint32_t)((virtual_address >> 39u) & 0x1ffu);
     const uint32_t i3 = (uint32_t)((virtual_address >> 30u) & 0x1ffu);
@@ -205,6 +207,14 @@ static int page_table_translate(uint64_t virtual_address, uint64_t *physical_out
     if (translated >= PHYSICAL_LIMIT) return -1;
     *physical_out = translated;
     return 1;
+}
+
+/* Production wrapper: inspect the active bootstrap root without modifying it. */
+static int page_table_translate(uint64_t virtual_address, uint64_t *physical_out)
+{
+    return page_table_translate_from_root(
+        (uint64_t)(uintptr_t)page_map_level_4_table,
+        virtual_address, physical_out);
 }
 
 static int page_table_walk_validation_test(void)
@@ -1060,6 +1070,62 @@ static int page_table_page_allocator_validation_test(void)
     return 1;
 }
 
+static int page_table_detached_4k_translation_validation_test(void)
+{
+    const uint32_t allocated_before = physical_pages_allocated;
+    const uint64_t root = page_table_page_allocate();
+    const uint64_t pdpt = page_table_page_allocate();
+    const uint64_t pd = page_table_page_allocate();
+    const uint64_t pt = page_table_page_allocate();
+    const uint64_t data = physical_page_allocate();
+    const uint64_t virtual_address = 0x00405067ull;
+    const uint32_t i4 = (uint32_t)((virtual_address >> 39u) & 0x1ffu);
+    const uint32_t i3 = (uint32_t)((virtual_address >> 30u) & 0x1ffu);
+    const uint32_t i2 = (uint32_t)((virtual_address >> 21u) & 0x1ffu);
+    const uint32_t i1 = (uint32_t)((virtual_address >> 12u) & 0x1ffu);
+    uint64_t leaf = 0u;
+    uint64_t translated = 0xfeedfacefeedfaceull;
+
+    if (root == 0u || pdpt == 0u || pd == 0u || pt == 0u || data == 0u ||
+        !page_table_leaf_entry_build(data, PAGE_ENTRY_PRESENT | PAGE_ENTRY_WRITABLE, &leaf))
+        return 0;
+
+    if (!page_table_detached_link_child(root, i4, pdpt,
+                                        PAGE_ENTRY_PRESENT | PAGE_ENTRY_WRITABLE) ||
+        !page_table_detached_link_child(pdpt, i3, pd,
+                                        PAGE_ENTRY_PRESENT | PAGE_ENTRY_WRITABLE) ||
+        !page_table_detached_link_child(pd, i2, pt,
+                                        PAGE_ENTRY_PRESENT | PAGE_ENTRY_WRITABLE))
+        return 0;
+
+    volatile uint64_t *leaf_table = (volatile uint64_t *)(uintptr_t)pt;
+    leaf_table[i1] = leaf;
+    if (page_table_translate_from_root(root, virtual_address, &translated) != 1 ||
+        translated != data + (virtual_address & 0xfffull))
+        return 0;
+
+    /* A non-present 4 KiB leaf must preserve the caller's output sentinel. */
+    leaf_table[i1] = 0u;
+    translated = 0xfeedfacefeedfaceull;
+    if (page_table_translate_from_root(root, virtual_address, &translated) != 0 ||
+        translated != 0xfeedfacefeedfaceull)
+        return 0;
+
+    if (!page_table_detached_unlink_child(pd, i2, pt) ||
+        !page_table_detached_unlink_child(pdpt, i3, pd) ||
+        !page_table_detached_unlink_child(root, i4, pdpt) ||
+        !page_table_page_release(pt) ||
+        !page_table_page_release(pd) ||
+        !page_table_page_release(pdpt) ||
+        !page_table_page_release(root) ||
+        !physical_page_free(data) ||
+        physical_pages_allocated != allocated_before ||
+        !physical_memory_accounting_valid())
+        return 0;
+
+    return 1;
+}
+
 __attribute__((noreturn))
 void kernel_main(uint32_t multiboot_information_address)
 {
@@ -1148,6 +1214,12 @@ void kernel_main(uint32_t multiboot_information_address)
         qemu_debug_exit(0x11u);
     }
     serial_write_string("MSM_OS_X86_64_PAGE_TABLE_ALLOC_OK\n");
+
+    if (!page_table_detached_4k_translation_validation_test()) {
+        serial_write_string("MSM_OS_X86_64_VMM_DETACHED_4K_FAIL\n");
+        qemu_debug_exit(0x11u);
+    }
+    serial_write_string("MSM_OS_X86_64_VMM_DETACHED_4K_OK\n");
     serial_write_string("MSM_OS_X86_64_PMM_ACCOUNTING_OK\n");
     serial_write_string("MSM_OS_X86_64_PMM_OK\n");
     serial_write_string("MSM_OS_X86_64_BOOT_OK\n");
