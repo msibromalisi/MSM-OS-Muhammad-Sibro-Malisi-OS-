@@ -5,16 +5,18 @@ Menyediakan halaman fisik 4 KiB yang bersih untuk digunakan sebagai struktur pag
 
 ## Kontrak
 - `page_table_page_allocate()` mengambil satu halaman dari PMM dan mengosongkan seluruh 512 entri 64-bit.
-- `page_table_page_release()` mengosongkan halaman sebelum mengembalikannya melalui `physical_page_free()`.
+- `page_table_page_release()` hanya menerima halaman yang tercatat dalam registry khusus page-table, memverifikasi kepemilikan PMM, mengosongkan halaman, lalu mengembalikannya melalui `physical_page_free()`.
+- Bitmap tipe page-table terpisah dari bitmap kepemilikan PMM; halaman data biasa tidak dapat dilepas melalui API page-table dan tidak akan disentuh isinya.
 - Alamat fisik harus berada di rentang yang dikelola PMM (1 MiB–1 GiB) dan sejajar 4 KiB.
 - Akses melalui alamat identity-mapped bootstrap; belum ada pemetaan virtual khusus.
-- Pengujian memverifikasi dua halaman berbeda, alignment, seluruh entri nol, pengosongan saat release, penolakan double-release, dan accounting PMM.
+- Pengujian memverifikasi dua halaman berbeda, alignment, seluruh entri nol, pengosongan saat release, penolakan double-release, penolakan halaman PMM biasa tanpa mengubah isinya, dan accounting PMM.
 
 ## Batasan keamanan
 - Belum ada pemasangan PML4/PDPT/PD/PT ke hierarki aktif.
 - Tidak mengubah CR3, tidak melakukan TLB shootdown, dan tidak menyediakan proteksi halaman.
 - Tidak aman untuk konkurensi SMP; belum ada lock.
-- Page-table page release harus dipakai hanya untuk halaman struktur yang dimiliki pemanggil. API belum memiliki tipe/registry yang membedakan page-table page dari alokasi data biasa.
+- Registry tipe masih berupa bitmap statis dan bersifat single-CPU; belum ada lock untuk konkurensi SMP.
+- Registry memastikan API release hanya menerima halaman yang dialokasikan lewat `page_table_page_allocate()`, tetapi belum membuktikan bahwa halaman tidak sedang direferensikan oleh hierarki page-table aktif. Jangan lepaskan halaman yang masih terpasang.
 - Batas 1 GiB berasal dari identity map bootstrap, bukan batas perangkat keras.
 
 ## Gerbang validasi
