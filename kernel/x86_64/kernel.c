@@ -364,10 +364,8 @@ static void expose_usable_physical_range(uint64_t start, uint64_t end)
         end = PHYSICAL_LIMIT;
     }
 
-    serial_write_string("MSM_OS_X86_64_PMM_EXPOSE_CLAMPED\\n");
     start = (start + PAGE_SIZE - 1u) & ~((uint64_t)PAGE_SIZE - 1u);
     end &= ~((uint64_t)PAGE_SIZE - 1u);
-    serial_write_string("MSM_OS_X86_64_PMM_EXPOSE_ALIGNED\\n");
 
     const uint32_t first_page = (uint32_t)(start >> PAGE_SHIFT);
     const uint32_t end_page = (uint32_t)(end >> PAGE_SHIFT);
@@ -378,7 +376,6 @@ static void expose_usable_physical_range(uint64_t start, uint64_t end)
         qemu_debug_exit(0x11u);
     }
 
-    serial_write_string("MSM_OS_X86_64_PMM_EXPOSE_LOOP_BEGIN\\n");
     uint32_t exposed = 0u;
     for (uint32_t page_index = first_page;
          page_index < end_page;
@@ -388,18 +385,14 @@ static void expose_usable_physical_range(uint64_t start, uint64_t end)
             qemu_debug_exit(0x11u);
         }
         if (exposed == 0u) {
-            serial_write_string("MSM_OS_X86_64_PMM_EXPOSE_FIRST_PAGE\\n");
         }
         mark_page_available(page_index);
         ++exposed;
         if (exposed == 1u) {
-            serial_write_string("MSM_OS_X86_64_PMM_EXPOSE_FIRST_MARKED\\n");
         }
         if ((exposed & 0x3fffu) == 0u) {
-            serial_write_string("MSM_OS_X86_64_PMM_EXPOSE_PROGRESS\\n");
         }
     }
-    serial_write_string("MSM_OS_X86_64_PMM_EXPOSE_LOOP_DONE\\n");
 }
 
 static const struct multiboot2_memory_map_tag *
@@ -434,17 +427,12 @@ static void physical_memory_initialize(uint32_t information_address)
     const struct multiboot2_info *info =
         (const struct multiboot2_info *)(uintptr_t)information_address;
     const struct multiboot2_memory_map_tag *map = find_memory_map(info);
-    serial_write_string("MSM_OS_X86_64_PMM_MAP_LOOKUP_RETURNED\\n");
     if (map == (const struct multiboot2_memory_map_tag *)0) {
-        serial_write_string("MSM_OS_X86_64_PMM_MAP_NULL\\n");
         qemu_debug_exit(0x11u);
     }
-    serial_write_string("MSM_OS_X86_64_PMM_MAP_POINTER_VALID\\n");
 
     const uint32_t map_size = map->size;
-    serial_write_string("MSM_OS_X86_64_PMM_MAP_SIZE_READ\\n");
     const uint32_t entry_size = map->entry_size;
-    serial_write_string("MSM_OS_X86_64_PMM_ENTRY_SIZE_READ\\n");
 
     if (map_size < sizeof(*map) ||
         entry_size < sizeof(struct multiboot2_memory_map_entry) ||
@@ -453,27 +441,22 @@ static void physical_memory_initialize(uint32_t information_address)
         serial_write_string("MSM_OS_X86_64_PMM_MAP_INVALID\\n");
         qemu_debug_exit(0x11u);
     }
-    serial_write_string("MSM_OS_X86_64_PMM_MAP_HEADER_VALID\\n");
 
     const uint8_t *entry_bytes = (const uint8_t *)map + sizeof(*map);
     const uint8_t *map_end = (const uint8_t *)map + map_size;
     while (entry_bytes < map_end) {
-        serial_write_string("MSM_OS_X86_64_PMM_ENTRY_BEGIN\\n");
         const struct multiboot2_memory_map_entry *entry =
             (const struct multiboot2_memory_map_entry *)(const void *)entry_bytes;
         const uint64_t base = entry->base_address;
         const uint64_t length = entry->length;
         const uint32_t type = entry->type;
-        serial_write_string("MSM_OS_X86_64_PMM_ENTRY_HEADER_READ\\n");
 
         if (type == MULTIBOOT2_MEMORY_AVAILABLE && length != 0u) {
             if (length > UINT64_MAX - base) {
                 serial_write_string("MSM_OS_X86_64_PMM_RANGE_OVERFLOW\\n");
                 qemu_debug_exit(0x11u);
             }
-            serial_write_string("MSM_OS_X86_64_PMM_EXPOSE_BEGIN\\n");
             expose_usable_physical_range(base, base + length);
-            serial_write_string("MSM_OS_X86_64_PMM_ENTRY_EXPOSED\\n");
         }
         entry_bytes += entry_size;
     }
@@ -550,11 +533,18 @@ void kernel_main(uint32_t multiboot_information_address)
     const uint64_t page_b = physical_page_allocate();
     const uint64_t page_c = physical_page_allocate();
 
-    if (page_a == 0u || page_b == 0u || page_c == 0u ||
+    if (page_a < FIRST_ALLOCATABLE_ADDRESS ||
+        page_b < FIRST_ALLOCATABLE_ADDRESS ||
+        page_c < FIRST_ALLOCATABLE_ADDRESS ||
+        page_a >= PHYSICAL_LIMIT ||
+        page_b >= PHYSICAL_LIMIT ||
+        page_c >= PHYSICAL_LIMIT ||
         page_a == page_b || page_a == page_c || page_b == page_c ||
         (page_a & (PAGE_SIZE - 1u)) != 0u ||
         (page_b & (PAGE_SIZE - 1u)) != 0u ||
-        (page_c & (PAGE_SIZE - 1u)) != 0u) {
+        (page_c & (PAGE_SIZE - 1u)) != 0u ||
+        physical_pages_allocated != 3u ||
+        physical_pages_available == 0u) {
         serial_write_string("MSM_OS_X86_64_PMM_FAIL\n");
         qemu_debug_exit(0x11u);
         for (;;) {
@@ -562,8 +552,6 @@ void kernel_main(uint32_t multiboot_information_address)
         }
     }
 
-    (void)physical_pages_allocated;
-    (void)physical_pages_available;
     serial_write_string("MSM_OS_X86_64_PMM_OK\n");
     serial_write_string("MSM_OS_X86_64_BOOT_OK\n");
     qemu_debug_exit(0x10u);
