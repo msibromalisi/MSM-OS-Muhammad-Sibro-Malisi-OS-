@@ -164,9 +164,10 @@ extern uint8_t page_map_level_4_table[];
  * Returns 1 for mapped, 0 for not-present, and -1 for invalid metadata.
  * This is read-only: it never allocates, edits, or invalidates page tables.
  */
-static int page_table_translate_from_root(uint64_t root_physical,
-                                              uint64_t virtual_address,
-                                              uint64_t *physical_out)
+static int page_table_translate_access_from_root(uint64_t root_physical,
+                                                     uint64_t virtual_address,
+                                                     uint64_t *physical_out,
+                                                     uint64_t *effective_flags_out)
 {
     if (physical_out == (uint64_t *)0 || !virtual_address_is_canonical(virtual_address)) return -1;
     if (root_physical < FIRST_ALLOCATABLE_ADDRESS || root_physical >= PHYSICAL_LIMIT ||
@@ -176,14 +177,17 @@ static int page_table_translate_from_root(uint64_t root_physical,
     const uint32_t i3 = (uint32_t)((virtual_address >> 30u) & 0x1ffu);
     const uint32_t i2 = (uint32_t)((virtual_address >> 21u) & 0x1ffu);
     const uint32_t i1 = (uint32_t)((virtual_address >> 12u) & 0x1ffu);
+    uint64_t effective_flags = PAGE_ENTRY_WRITABLE | PAGE_ENTRY_USER;
     const uint64_t pml4e = pml4[i4];
     if ((pml4e & PAGE_ENTRY_PRESENT) == 0u) return 0;
+    effective_flags &= pml4e;
     if ((pml4e & PAGE_ENTRY_LARGE) != 0u) return -1;
     const uint64_t pdpt_physical = pml4e & PAGE_ENTRY_ADDRESS_MASK;
     if (pdpt_physical < FIRST_ALLOCATABLE_ADDRESS || pdpt_physical >= PHYSICAL_LIMIT) return -1;
     volatile uint64_t *pdpt = (volatile uint64_t *)(uintptr_t)pdpt_physical;
     const uint64_t pdpte = pdpt[i3];
     if ((pdpte & PAGE_ENTRY_PRESENT) == 0u) return 0;
+    effective_flags &= pdpte;
     /* 1 GiB leaves are not emitted by this bootstrap; reject them explicitly. */
     if ((pdpte & PAGE_ENTRY_LARGE) != 0u) return -1;
     const uint64_t pd_physical = pdpte & PAGE_ENTRY_ADDRESS_MASK;
@@ -191,11 +195,14 @@ static int page_table_translate_from_root(uint64_t root_physical,
     volatile uint64_t *pd = (volatile uint64_t *)(uintptr_t)pd_physical;
     const uint64_t pde = pd[i2];
     if ((pde & PAGE_ENTRY_PRESENT) == 0u) return 0;
+    effective_flags &= pde;
     if ((pde & PAGE_ENTRY_LARGE) != 0u) {
         if ((pde & PAGE_2M_RESERVED_LOW_MASK) != 0u) return -1;
         const uint64_t translated = (pde & PAGE_2M_MASK) | (virtual_address & 0x1fffffull);
         if (translated >= PHYSICAL_LIMIT) return -1;
         *physical_out = translated;
+        if (effective_flags_out != (uint64_t *)0)
+            *effective_flags_out = PAGE_ENTRY_PRESENT | (effective_flags & (PAGE_ENTRY_WRITABLE | PAGE_ENTRY_USER));
         return 1;
     }
     const uint64_t pt_physical = pde & PAGE_ENTRY_ADDRESS_MASK;
@@ -203,10 +210,22 @@ static int page_table_translate_from_root(uint64_t root_physical,
     volatile uint64_t *pt = (volatile uint64_t *)(uintptr_t)pt_physical;
     const uint64_t pte = pt[i1];
     if ((pte & PAGE_ENTRY_PRESENT) == 0u) return 0;
+    effective_flags &= pte;
     const uint64_t translated = (pte & PAGE_ENTRY_ADDRESS_MASK) | (virtual_address & 0xfffull);
     if (translated >= PHYSICAL_LIMIT) return -1;
     *physical_out = translated;
+    if (effective_flags_out != (uint64_t *)0)
+        *effective_flags_out = PAGE_ENTRY_PRESENT | (effective_flags & (PAGE_ENTRY_WRITABLE | PAGE_ENTRY_USER));
     return 1;
+}
+
+/* Compatibility wrapper: translation only, with no permission result. */
+static int page_table_translate_from_root(uint64_t root_physical,
+                                          uint64_t virtual_address,
+                                          uint64_t *physical_out)
+{
+    return page_table_translate_access_from_root(
+        root_physical, virtual_address, physical_out, (uint64_t *)0);
 }
 
 /* Production wrapper: inspect the active bootstrap root without modifying it. */
