@@ -1266,7 +1266,10 @@ static int page_table_transaction_validation_test(void)
         ((volatile uint64_t *)(uintptr_t)root)[6] != 0u) return 0;
 
     if (!page_table_transaction_rollback(&txn) || txn.allocation_count != 0u || txn.link_count != 0u ||
-        ((volatile uint64_t *)(uintptr_t)root)[5] != 0u ||
+        page_table_page_is_registered((uint32_t)(root >> PAGE_SHIFT)) ||
+        page_table_page_is_registered((uint32_t)(child >> PAGE_SHIFT)) ||
+        page_table_page_is_registered((uint32_t)(grandchild >> PAGE_SHIFT)) ||
+        page_table_page_is_registered((uint32_t)(spare >> PAGE_SHIFT)) ||
         physical_pages_allocated != allocated_before || !physical_memory_accounting_valid()) return 0;
 
     /* A failed link to an unowned child must not consume journal capacity. */
