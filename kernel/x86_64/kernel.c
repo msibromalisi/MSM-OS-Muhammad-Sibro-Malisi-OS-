@@ -1273,6 +1273,21 @@ static int page_table_transaction_validation_test(void)
         page_table_page_is_registered((uint32_t)(spare >> PAGE_SHIFT)) ||
         physical_pages_allocated != allocated_before || !physical_memory_accounting_valid()) return 0;
 
+    /* Fault injection: first edge succeeds, second edge fails on occupied slot. */
+    page_table_transaction_initialize(&txn, 3u);
+    const uint64_t fault_root = page_table_transaction_allocate(&txn);
+    const uint64_t fault_child = page_table_transaction_allocate(&txn);
+    const uint64_t fault_spare = page_table_transaction_allocate(&txn);
+    if (fault_root == 0u || fault_child == 0u || fault_spare == 0u ||
+        !page_table_transaction_link_child(&txn, fault_root, 11u, fault_child, PAGE_ENTRY_PRESENT | PAGE_ENTRY_WRITABLE) ||
+        page_table_transaction_link_child(&txn, fault_root, 11u, fault_spare, PAGE_ENTRY_PRESENT | PAGE_ENTRY_WRITABLE) ||
+        txn.link_count != 1u ||
+        ((volatile uint64_t *)(uintptr_t)fault_root)[11] == 0u) return 0;
+    if (!page_table_transaction_rollback(&txn) || txn.allocation_count != 0u || txn.link_count != 0u ||
+        page_table_page_is_registered((uint32_t)(fault_root >> PAGE_SHIFT)) ||
+        page_table_page_is_registered((uint32_t)(fault_child >> PAGE_SHIFT)) ||
+        page_table_page_is_registered((uint32_t)(fault_spare >> PAGE_SHIFT)) ||
+        physical_pages_allocated != allocated_before || !physical_memory_accounting_valid()) return 0;
     /* A failed link to an unowned child must not consume journal capacity. */
     page_table_transaction_initialize(&txn, 1u);
     const uint64_t lone = page_table_transaction_allocate(&txn);
