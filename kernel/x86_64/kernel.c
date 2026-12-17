@@ -1270,6 +1270,7 @@ static int page_table_transaction_rollback(struct page_table_transaction *txn)
            physical>=PHYSICAL_LIMIT || !page_table_page_is_registered((uint32_t)(physical>>PAGE_SHIFT)))return 0;
         for(uint32_t j=0u;j<i;++j)if(txn->allocations[j]==physical)return 0;
     }
+    serial_write_string("MSM_OS_VMM_RB_ALLOC_VALID\n");
     for(uint32_t i=0u;i<txn->link_count;++i){
         const struct page_table_transaction_link link=txn->links[i];
         if(link.slot>=512u || link.parent_physical==link.child_physical ||
@@ -1282,6 +1283,7 @@ static int page_table_transaction_rollback(struct page_table_transaction *txn)
         volatile uint64_t *parent=(volatile uint64_t *)(uintptr_t)link.parent_physical;
         if((parent[link.slot]&PAGE_ENTRY_PRESENT)==0u||(parent[link.slot]&PAGE_ENTRY_ADDRESS_MASK)!=link.child_physical)return 0;
     }
+    serial_write_string("MSM_OS_VMM_RB_LINK_VALID\n");
     for(uint32_t i=0u;i<txn->leaf_count;++i){
         const struct page_table_transaction_leaf leaf=txn->leaves[i];
         if(leaf.slot>=512u||!page_table_transaction_contains_allocation(txn,leaf.table_physical)||
@@ -1290,6 +1292,7 @@ static int page_table_transaction_rollback(struct page_table_transaction *txn)
         if(leaf.expected_entry==0u||table[leaf.slot]!=leaf.expected_entry)return 0;
         for(uint32_t j=0u;j<i;++j)if(txn->leaves[j].table_physical==leaf.table_physical&&txn->leaves[j].slot==leaf.slot)return 0;
     }
+    serial_write_string("MSM_OS_VMM_RB_LEAF_VALID\n");
     for(uint32_t i=0u;i<txn->split_count;++i){
         const struct page_table_transaction_split split=txn->splits[i];
         if(split.slot>=512u||!page_table_transaction_contains_allocation(txn,split.parent_physical)||
@@ -1315,23 +1318,27 @@ static int page_table_transaction_rollback(struct page_table_transaction *txn)
         }
     }
 
+    serial_write_string("MSM_OS_VMM_RB_SPLIT_VALID\n");
     /* Clear split-generated 4 KiB leaves before unlinking their child tables. */
     for(uint32_t i=txn->split_count;i!=0u;--i){
         const struct page_table_transaction_split split=txn->splits[i-1u];
         volatile uint64_t *child=(volatile uint64_t *)(uintptr_t)split.child_physical;
         for(uint32_t j=0u;j<512u;++j)child[j]=0u;
     }
+    serial_write_string("MSM_OS_VMM_RB_SPLIT_CLEARED\n");
     while(txn->leaf_count!=0u){
         const uint32_t i=txn->leaf_count-1u;const struct page_table_transaction_leaf leaf=txn->leaves[i];
         volatile uint64_t *table=(volatile uint64_t *)(uintptr_t)leaf.table_physical;
         if(table[leaf.slot]!=leaf.expected_entry)return 0;
         table[leaf.slot]=0u;txn->leaves[i].table_physical=0u;txn->leaves[i].expected_entry=0u;txn->leaves[i].slot=0u;txn->leaf_count=i;
     }
+    serial_write_string("MSM_OS_VMM_RB_LEAVES_CLEARED\n");
     while(txn->link_count!=0u){
         const uint32_t i=txn->link_count-1u;const struct page_table_transaction_link link=txn->links[i];
         if(!page_table_detached_unlink_child(link.parent_physical,link.slot,link.child_physical))return 0;
         txn->links[i].parent_physical=0u;txn->links[i].child_physical=0u;txn->links[i].slot=0u;txn->link_count=i;
     }
+    serial_write_string("MSM_OS_VMM_RB_LINKS_UNLINKED\n");
     /* Restore original 2 MiB leaves after detached child tables are unlinked. */
     while(txn->split_count!=0u){
         const uint32_t index=txn->split_count-1u;const struct page_table_transaction_split split=txn->splits[index];
@@ -1342,11 +1349,13 @@ static int page_table_transaction_rollback(struct page_table_transaction *txn)
         txn->splits[index].original_large_entry=0u;txn->splits[index].physical_base=0u;
         txn->splits[index].leaf_flags=0u;txn->splits[index].slot=0u;txn->split_count=index;
     }
+    serial_write_string("MSM_OS_VMM_RB_SPLITS_RESTORED\n");
     while(txn->allocation_count!=0u){
         const uint32_t i=txn->allocation_count-1u;const uint64_t physical=txn->allocations[i];
         if(physical==0u||!page_table_page_release(physical))return 0;
         txn->allocations[i]=0u;txn->allocation_count=i;
     }
+    serial_write_string("MSM_OS_VMM_RB_ALLOCATIONS_RELEASED\n");
     return 1;
 }
 
