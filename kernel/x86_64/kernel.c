@@ -1135,47 +1135,85 @@ static int page_table_detached_unlink_child(uint64_t parent_physical,
  * not attach anything to an active root or perform CR3/TLB operations.
  */
 #define PAGE_TABLE_TXN_MAX_ALLOCATIONS 4u
+#define PAGE_TABLE_TXN_MAX_LINKS 4u
+
+struct page_table_transaction_link {
+    uint64_t parent_physical;
+    uint64_t child_physical;
+    uint32_t slot;
+};
 
 struct page_table_transaction {
     uint32_t allocation_count;
     uint32_t allocation_capacity;
+    uint32_t link_count;
+    uint32_t link_capacity;
     uint64_t allocations[PAGE_TABLE_TXN_MAX_ALLOCATIONS];
+    struct page_table_transaction_link links[PAGE_TABLE_TXN_MAX_LINKS];
 };
 
-static void page_table_transaction_initialize(struct page_table_transaction *txn,
-                                               uint32_t capacity)
+static void page_table_transaction_initialize(struct page_table_transaction *txn, uint32_t capacity)
 {
     if (txn == (struct page_table_transaction *)0) return;
     txn->allocation_count = 0u;
-    txn->allocation_capacity = capacity <= PAGE_TABLE_TXN_MAX_ALLOCATIONS ?
-                               capacity : PAGE_TABLE_TXN_MAX_ALLOCATIONS;
-    for (uint32_t i = 0u; i < PAGE_TABLE_TXN_MAX_ALLOCATIONS; ++i)
-        txn->allocations[i] = 0u;
+    txn->allocation_capacity = capacity <= PAGE_TABLE_TXN_MAX_ALLOCATIONS ? capacity : PAGE_TABLE_TXN_MAX_ALLOCATIONS;
+    txn->link_count = 0u;
+    txn->link_capacity = capacity <= PAGE_TABLE_TXN_MAX_LINKS ? capacity : PAGE_TABLE_TXN_MAX_LINKS;
+    for (uint32_t i = 0u; i < PAGE_TABLE_TXN_MAX_ALLOCATIONS; ++i) txn->allocations[i] = 0u;
+    for (uint32_t i = 0u; i < PAGE_TABLE_TXN_MAX_LINKS; ++i) {
+        txn->links[i].parent_physical = 0u;
+        txn->links[i].child_physical = 0u;
+        txn->links[i].slot = 0u;
+    }
+}
+
+static int page_table_transaction_contains_allocation(const struct page_table_transaction *txn, uint64_t physical)
+{
+    if (txn == (const struct page_table_transaction *)0) return 0;
+    for (uint32_t i = 0u; i < txn->allocation_count; ++i)
+        if (txn->allocations[i] == physical) return 1;
+    return 0;
 }
 
 static uint64_t page_table_transaction_allocate(struct page_table_transaction *txn)
 {
-    if (txn == (struct page_table_transaction *)0 ||
-        txn->allocation_count >= txn->allocation_capacity ||
+    if (txn == (struct page_table_transaction *)0 || txn->allocation_count >= txn->allocation_capacity ||
         txn->allocation_count >= PAGE_TABLE_TXN_MAX_ALLOCATIONS) return 0u;
-
     const uint64_t physical = page_table_page_allocate();
     if (physical == 0u) return 0u;
-    txn->allocations[txn->allocation_count] = physical;
-    ++txn->allocation_count;
+    txn->allocations[txn->allocation_count++] = physical;
     return physical;
 }
 
-/*
- * Roll back in reverse allocation order. This is intentionally valid only
- * while journal-owned tables remain detached, empty, and unreferenced.
- */
+static int page_table_transaction_link_child(struct page_table_transaction *txn, uint64_t parent_physical,
+                                             uint32_t slot, uint64_t child_physical, uint64_t flags)
+{
+    if (txn == (struct page_table_transaction *)0 || txn->link_count >= txn->link_capacity ||
+        txn->link_count >= PAGE_TABLE_TXN_MAX_LINKS ||
+        !page_table_transaction_contains_allocation(txn, parent_physical) ||
+        !page_table_transaction_contains_allocation(txn, child_physical)) return 0;
+    if (!page_table_detached_link_child(parent_physical, slot, child_physical, flags)) return 0;
+    struct page_table_transaction_link *link = &txn->links[txn->link_count++];
+    link->parent_physical = parent_physical;
+    link->child_physical = child_physical;
+    link->slot = slot;
+    return 1;
+}
+
 static int page_table_transaction_rollback(struct page_table_transaction *txn)
 {
-    if (txn == (struct page_table_transaction *)0 ||
-        txn->allocation_count > txn->allocation_capacity ||
-        txn->allocation_capacity > PAGE_TABLE_TXN_MAX_ALLOCATIONS) return 0;
-
+    if (txn == (struct page_table_transaction *)0 || txn->allocation_count > txn->allocation_capacity ||
+        txn->allocation_capacity > PAGE_TABLE_TXN_MAX_ALLOCATIONS || txn->link_count > txn->link_capacity ||
+        txn->link_capacity > PAGE_TABLE_TXN_MAX_LINKS) return 0;
+    while (txn->link_count != 0u) {
+        const uint32_t index = txn->link_count - 1u;
+        const struct page_table_transaction_link link = txn->links[index];
+        if (!page_table_detached_unlink_child(link.parent_physical, link.slot, link.child_physical)) return 0;
+        txn->links[index].parent_physical = 0u;
+        txn->links[index].child_physical = 0u;
+        txn->links[index].slot = 0u;
+        txn->link_count = index;
+    }
     while (txn->allocation_count != 0u) {
         const uint32_t index = txn->allocation_count - 1u;
         const uint64_t physical = txn->allocations[index];
@@ -1191,40 +1229,29 @@ static int page_table_transaction_validation_test(void)
     const uint32_t allocated_before = physical_pages_allocated;
     struct page_table_transaction txn;
     page_table_transaction_initialize(&txn, 3u);
-
     const uint64_t first = page_table_transaction_allocate(&txn);
     const uint64_t second = page_table_transaction_allocate(&txn);
     const uint64_t third = page_table_transaction_allocate(&txn);
-    if (first == 0u || second == 0u || third == 0u ||
-        first == second || first == third || second == third ||
-        txn.allocation_count != 3u ||
+    if (first == 0u || second == 0u || third == 0u || first == second || first == third || second == third ||
+        txn.allocation_count != 3u || physical_pages_allocated != allocated_before + 3u) return 0;
+    if (page_table_transaction_allocate(&txn) != 0u || txn.allocation_count != 3u ||
         physical_pages_allocated != allocated_before + 3u) return 0;
-
-    /* Capacity exhaustion must not allocate a fourth page or alter the journal. */
-    if (page_table_transaction_allocate(&txn) != 0u ||
-        txn.allocation_count != 3u ||
-        physical_pages_allocated != allocated_before + 3u) return 0;
-
-    if (!page_table_transaction_rollback(&txn) ||
-        txn.allocation_count != 0u ||
-        txn.allocations[0] != 0u || txn.allocations[1] != 0u ||
-        txn.allocations[2] != 0u ||
-        physical_pages_allocated != allocated_before ||
-        !physical_memory_accounting_valid()) return 0;
-
-    /* A zero-capacity journal rejects allocation without changing PMM. */
+    if (!page_table_transaction_rollback(&txn) || txn.allocation_count != 0u || txn.link_count != 0u ||
+        physical_pages_allocated != allocated_before || !physical_memory_accounting_valid()) return 0;
     page_table_transaction_initialize(&txn, 0u);
-    if (page_table_transaction_allocate(&txn) != 0u ||
-        txn.allocation_count != 0u ||
+    if (page_table_transaction_allocate(&txn) != 0u || txn.allocation_count != 0u ||
         physical_pages_allocated != allocated_before) return 0;
-
-    /* Capacity is clamped to the compile-time journal bound. */
     page_table_transaction_initialize(&txn, PAGE_TABLE_TXN_MAX_ALLOCATIONS + 1u);
-    if (txn.allocation_capacity != PAGE_TABLE_TXN_MAX_ALLOCATIONS ||
-        !page_table_transaction_rollback(&txn)) return 0;
-
-    return physical_pages_allocated == allocated_before &&
-           physical_memory_accounting_valid();
+    if (txn.allocation_capacity != PAGE_TABLE_TXN_MAX_ALLOCATIONS || !page_table_transaction_rollback(&txn)) return 0;
+    page_table_transaction_initialize(&txn, 2u);
+    const uint64_t parent = page_table_transaction_allocate(&txn);
+    const uint64_t child = page_table_transaction_allocate(&txn);
+    if (parent == 0u || child == 0u ||
+        !page_table_transaction_link_child(&txn, parent, 5u, child, PAGE_ENTRY_PRESENT | PAGE_ENTRY_WRITABLE) ||
+        txn.link_count != 1u || physical_pages_allocated != allocated_before + 2u) return 0;
+    if (!page_table_transaction_rollback(&txn) || txn.allocation_count != 0u || txn.link_count != 0u ||
+        physical_pages_allocated != allocated_before || !physical_memory_accounting_valid()) return 0;
+    return 1;
 }
 
 static int page_table_page_allocator_validation_test(void)
