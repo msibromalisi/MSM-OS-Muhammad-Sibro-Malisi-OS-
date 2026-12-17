@@ -1536,7 +1536,7 @@ static int page_table_transaction_validation_test(void)
        ((volatile uint64_t *)(uintptr_t)unmap_pt)[31]!=0u||
        ((volatile uint64_t *)(uintptr_t)unmap_pt)[32]==0u||
        physical_page_mapping_references[(uint32_t)(unmap_data>>PAGE_SHIFT)]!=1u)return 0;
-    physical_page_mapping_references[(uint32_t)(unmap_data>>PAGE_SHIFT)]=2u;
+    /* The failed repeat-unmap must preserve the one remaining alias reference. */
     const uint64_t unmap_saved=((volatile uint64_t *)(uintptr_t)unmap_pt)[32];
     ((volatile uint64_t *)(uintptr_t)unmap_pt)[32]=unmap_saved|PAGE_ENTRY_ACCESSED;
     if(page_table_transaction_unmap_leaf(&txn,unmap_pt,32u)||
