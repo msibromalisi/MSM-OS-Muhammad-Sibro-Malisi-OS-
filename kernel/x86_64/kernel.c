@@ -1342,6 +1342,17 @@ static int page_table_transaction_rollback(struct page_table_transaction *txn)
         if(physical==0u||!page_table_page_release(physical))return 0;
         txn->allocations[i]=0u;txn->allocation_count=i;
     }
+    /* A completed rollback must not retain references to released split pages. */
+    while(txn->split_count!=0u){
+        const uint32_t i=txn->split_count-1u;
+        txn->splits[i].parent_physical=0u;
+        txn->splits[i].child_physical=0u;
+        txn->splits[i].original_large_entry=0u;
+        txn->splits[i].physical_base=0u;
+        txn->splits[i].leaf_flags=0u;
+        txn->splits[i].slot=0u;
+        txn->split_count=i;
+    }
     return 1;
 }
 
@@ -1417,6 +1428,7 @@ static int page_table_transaction_validation_test(void)
        split_table[257]!=(saved_split_leaf|PAGE_ENTRY_ACCESSED))return 0;
     split_table[257]=saved_split_leaf;
     if(!page_table_transaction_rollback(&txn)||split_entries[23]!=0u||
+       txn.split_count!=0u||txn.leaf_count!=0u||txn.link_count!=0u||txn.allocation_count!=0u||
        physical_pages_allocated!=before||!physical_memory_accounting_valid())return 0;
     /* PAT and reserved low bits are rejected without allocation or mutation. */
     page_table_transaction_initialize(&txn,2u);
