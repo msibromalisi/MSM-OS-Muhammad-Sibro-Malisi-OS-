@@ -1251,6 +1251,7 @@ static int page_table_transaction_validation_test(void)
 
     /* Nested links must be undone deepest-first before any table is released. */
     page_table_transaction_initialize(&txn, 4u);
+    txn.link_capacity = 2u; /* Keep four allocations but deliberately bound links to two. */
     const uint64_t root = page_table_transaction_allocate(&txn);
     const uint64_t child = page_table_transaction_allocate(&txn);
     const uint64_t grandchild = page_table_transaction_allocate(&txn);
