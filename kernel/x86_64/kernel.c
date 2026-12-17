@@ -1411,13 +1411,19 @@ static int page_table_transaction_validation_test(void)
     if(pml4==0u||pt==0u||data==0u||
        !page_table_transaction_link_child(&txn,pml4,2u,pt,PAGE_ENTRY_PRESENT|PAGE_ENTRY_WRITABLE)||
        !page_table_transaction_map_leaf(&txn,pt,17u,data,PAGE_ENTRY_PRESENT|PAGE_ENTRY_WRITABLE)||
-       ((volatile uint64_t *)(uintptr_t)pt)[17]==0u)return 0;
+       !page_table_transaction_map_leaf(&txn,pt,18u,data,PAGE_ENTRY_PRESENT|PAGE_ENTRY_WRITABLE)||
+       ((volatile uint64_t *)(uintptr_t)pt)[17]==0u||
+       physical_page_mapping_references[(uint32_t)(data>>PAGE_SHIFT)]!=2u||
+       physical_page_free(data))return 0;
     const uint64_t saved_leaf=((volatile uint64_t *)(uintptr_t)pt)[17];
     ((volatile uint64_t *)(uintptr_t)pt)[17]=saved_leaf|PAGE_ENTRY_ACCESSED;
-    if(page_table_transaction_rollback(&txn)||txn.leaf_count!=1u||txn.link_count!=1u||txn.allocation_count!=2u||
+    if(page_table_transaction_rollback(&txn)||txn.leaf_count!=2u||txn.link_count!=1u||txn.allocation_count!=2u||
+       physical_page_mapping_references[(uint32_t)(data>>PAGE_SHIFT)]!=2u||
        ((volatile uint64_t *)(uintptr_t)pt)[17]!=(saved_leaf|PAGE_ENTRY_ACCESSED))return 0;
     ((volatile uint64_t *)(uintptr_t)pt)[17]=saved_leaf;
-    if(!page_table_transaction_rollback(&txn)||!physical_page_free(data)||physical_pages_allocated!=before||!physical_memory_accounting_valid())return 0;
+    if(!page_table_transaction_rollback(&txn)||
+       physical_page_mapping_references[(uint32_t)(data>>PAGE_SHIFT)]!=0u||
+       !physical_page_free(data)||physical_pages_allocated!=before||!physical_memory_accounting_valid())return 0;
     /* Invalid frame/flags/slot and occupied slot must leave journal unchanged. */
     page_table_transaction_initialize(&txn,1u);const uint64_t only=page_table_transaction_allocate(&txn);
     const uint64_t released_frame=physical_page_allocate();
