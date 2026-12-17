@@ -141,3 +141,8 @@ Urutan gerbang yang disarankan:
 7. Baru pertimbangkan integrasi root aktif setelah seluruh gerbang terdahulu lulus review dan CI.
 
 **Batas rilis:** dokumen ini tidak menjadikan kernel siap instalasi. Build ISO dan boot QEMU hanya membuktikan jalur validasi yang diuji, bukan dukungan driver, hardware, installer, atau penggunaan harian.
+
+
+## Implementasi referensi frame data — detached 4 KiB
+
+Tahap eksperimental kini mencatat jumlah referensi untuk frame PMM yang dipasang oleh `page_table_transaction_map_leaf`. Setiap record leaf menyimpan alamat frame fisik; alias didukung dengan penghitung `uint16_t` per frame. Penghitung penuh menyebabkan mapping ditolak sebelum mutasi. Generic PMM free menolak frame yang masih memiliki referensi leaf. Rollback memvalidasi penghitung dan entry yang tepat sebelum menghapus leaf serta menurunkan penghitung. Ini hanya mencakup leaf 4 KiB yang dibangun melalui API transaksi; bukan registry global untuk mapping lama, huge-page, atau pemetaan aktif. Belum ada unmap/commit permanen, dan pemanggil tetap memiliki lifecycle frame data.
