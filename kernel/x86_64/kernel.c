@@ -952,18 +952,29 @@ static uint64_t physical_page_allocate(void)
     return (uint64_t)page << PAGE_SHIFT;
 }
 
-/* Release only allocator-owned pages; reserved pages and double frees fail. */
-static int physical_page_free(uint64_t physical_address)
+/*
+ * Release an allocator-owned page. Generic callers may release data pages,
+ * while the page-table allocator uses the explicit allow_page_table path.
+ */
+static int physical_page_free_internal(uint64_t physical_address, int allow_page_table)
 {
     if (physical_address < FIRST_ALLOCATABLE_ADDRESS || physical_address >= PHYSICAL_LIMIT ||
         (physical_address & ((uint64_t)PAGE_SIZE - 1u)) != 0u) return 0;
     const uint32_t page = (uint32_t)(physical_address >> PAGE_SHIFT);
-    if (page >= PHYSICAL_PAGE_COUNT || !page_is_owned(page) || !page_is_allocated(page) || physical_pages_allocated == 0u) return 0;
+    if (page >= PHYSICAL_PAGE_COUNT ||
+        (!allow_page_table && page_table_page_is_registered(page)) ||
+        !page_is_owned(page) || !page_is_allocated(page) || physical_pages_allocated == 0u) return 0;
     clear_page_owned(page);
     mark_page_available(page);
     --physical_pages_allocated;
     if (page < physical_page_allocation_hint) physical_page_allocation_hint = page;
     return 1;
+}
+
+/* Public PMM release must never bypass the page-table allocator lifecycle. */
+static int physical_page_free(uint64_t physical_address)
+{
+    return physical_page_free_internal(physical_address, 0);
 }
 
 
@@ -1004,7 +1015,7 @@ static int page_table_page_release(uint64_t physical)
     for (uint32_t i = 0u; i < 512u; ++i) {
         if (entries[i] != 0u) return 0;
     }
-    if (!physical_page_free(physical)) return 0;
+    if (!physical_page_free_internal(physical, 1)) return 0;
     page_table_page_unregister(page);
     return 1;
 }
@@ -1475,6 +1486,12 @@ static int page_table_page_allocator_validation_test(void)
     for (uint32_t i = 0u; i < 512u; ++i) {
         if (a[i] != 0u || b[i] != 0u || c[i] != 0u) return 0;
     }
+
+    /* Generic PMM free must not bypass the dedicated page-table release path. */
+    if (physical_page_free(first) ||
+        !page_table_page_is_registered((uint32_t)(first >> PAGE_SHIFT)) ||
+        !page_is_owned((uint32_t)(first >> PAGE_SHIFT)) ||
+        !page_is_allocated((uint32_t)(first >> PAGE_SHIFT))) return 0;
 
     /* A regular PMM allocation must not be zeroed or freed as a page-table page. */
     const uint64_t ordinary_physical = physical_page_allocate();
