@@ -53,3 +53,36 @@ CI tetap harus meluluskan seluruh gerbang: build ELF64, validasi Multiboot2, pem
 6. Tambahkan tes fault-injection, boundary, permission, alias, dan regresi boot sebelum mengaktifkan penggunaan umum.
 
 **Larangan rilis:** keberhasilan build ISO dan boot QEMU bukan bukti bahwa OS siap dipasang atau digunakan pada perangkat fisik. Klaim tersebut memerlukan uji boot dan instalasi pada perangkat yang didukung serta dokumentasi kompatibilitas.
+
+## Kontrak transaksi detached (pembaruan)
+
+Transaksi page-table detached menggunakan journal berbatas tetap untuk tiga jenis perubahan:
+
+- **Allocation journal:** halaman page-table yang dialokasikan oleh transaksi.
+- **Link journal:** edge parent-child yang berhasil dipasang oleh transaksi.
+- **Leaf journal:** entry leaf 4 KiB yang berhasil ditulis ke tabel yang dialokasikan transaksi.
+
+Kapasitas setiap journal dibatasi oleh konstanta implementasi. Kapasitas bukan alasan untuk melakukan truncation: operasi yang melampaui batas harus ditolak tanpa mengubah entry maupun metadata journal.
+
+### Kepemilikan dan batas API
+
+- Parent, child, dan tabel leaf harus tercatat sebagai alokasi page-table dalam transaksi yang sama.
+- Frame fisik leaf bukan milik transaksi. Pemanggil bertanggung jawab atas lifetime dan pelepasannya.
+- API leaf saat ini hanya membangun entry 4 KiB; bukan pemetaan virtual aktif dan bukan pengganti validasi jalur lengkap.
+- Transaksi hanya boleh mengubah hierarki detached. Root aktif, CR3, TLB, dan tabel yang digunakan CPU tidak disentuh.
+
+### Urutan commit/rollback
+
+Rollback melakukan validasi seluruh kapasitas dan catatan journal sebelum perubahan destruktif pertama. Untuk setiap leaf, nilai entry saat ini harus sama persis dengan nilai yang dicatat ketika entry dibuat. Jika ada perubahan eksternal, rollback berhenti (fail-closed) dan tidak menghapus entry yang tidak lagi dimiliki transaksi.
+
+Jika validasi awal lolos, urutan rollback wajib:
+
+1. Hapus leaf entry yang dicatat, urut terbalik.
+2. Lepas link parent-child yang dicatat, urut terbalik.
+3. Lepas halaman page-table yang dialokasikan, urut terbalik.
+
+Urutan ini menjaga syarat bahwa child harus kosong sebelum unlink dan tabel harus tidak direferensikan sebelum release. Frame data tetap berada di bawah kepemilikan pemanggil.
+
+### Batas yang masih berlaku
+
+Journal ini belum merupakan API map/unmap virtual yang siap dipakai kernel. Belum ada pemetaan aktif, penggantian CR3, invalidasi TLB, sinkronisasi SMP, pemecahan huge-page, atau manajemen lifetime frame data. Sebelum fitur tersebut tersedia, jangan gunakan transaksi detached sebagai mekanisme pemetaan proses atau heap.
