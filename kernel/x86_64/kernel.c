@@ -1211,6 +1211,15 @@ static int page_table_transaction_rollback(struct page_table_transaction *txn)
         if(link.slot>=512u || link.parent_physical==link.child_physical ||
            !page_table_transaction_contains_allocation(txn,link.parent_physical) ||
            !page_table_transaction_contains_allocation(txn,link.child_physical))return 0;
+        const uint32_t parent_page=(uint32_t)(link.parent_physical>>PAGE_SHIFT);
+        const uint32_t child_page=(uint32_t)(link.child_physical>>PAGE_SHIFT);
+        if(!page_table_page_is_registered(parent_page) || !page_table_page_is_registered(child_page) ||
+           !page_table_parent_metadata_consistent(parent_page) ||
+           !page_table_parent_metadata_consistent(child_page) ||
+           !page_table_parent_relation_matches(child_page,parent_page,link.slot))return 0;
+        volatile uint64_t *parent=(volatile uint64_t *)(uintptr_t)link.parent_physical;
+        if((parent[link.slot]&PAGE_ENTRY_PRESENT)==0u ||
+           (parent[link.slot]&PAGE_ENTRY_ADDRESS_MASK)!=link.child_physical)return 0;
     }
     for(uint32_t i=0u;i<txn->leaf_count;++i){
         const struct page_table_transaction_leaf leaf=txn->leaves[i];
