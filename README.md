@@ -31,6 +31,7 @@ Bukti ini bukan kesiapan penggunaan harian atau instalasi pada perangkat fisik. 
 - [Validasi alamat virtual x86-64](docs/08-VIRTUAL-MEMORY-ADDRESS-VALIDATION.md)
 - [Validasi entry page table x86-64](docs/09-PAGE-TABLE-ENTRY-VALIDATION.md)
 - [Kontrak hierarki page table detached x86-64](docs/12-KONTRAK-HIERARKI-PAGE-TABLE-DETACHED.md)
+- [Kontrak transaksi pemetaan virtual x86-64](docs/13-KONTRAK-TRANSAKSI-PEMETAAN-VIRTUAL-X86_64.md)
 
 ## Prinsip kontribusi
 
