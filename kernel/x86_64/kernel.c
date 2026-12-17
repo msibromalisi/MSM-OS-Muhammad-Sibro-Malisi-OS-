@@ -1334,13 +1334,13 @@ static int page_table_transaction_rollback(struct page_table_transaction *txn)
     }
     /* Restore original 2 MiB leaves after detached child tables are unlinked. */
     while(txn->split_count!=0u){
-        const uint32_t i=txn->split_count-1u;const struct page_table_transaction_split split=txn->splits[i-1u];
+        const uint32_t index=txn->split_count-1u;const struct page_table_transaction_split split=txn->splits[index];
         volatile uint64_t *parent=(volatile uint64_t *)(uintptr_t)split.parent_physical;
         if(parent[split.slot]!=0u)return 0;
         parent[split.slot]=split.original_large_entry;
-        txn->splits[i-1u].parent_physical=0u;txn->splits[i-1u].child_physical=0u;
-        txn->splits[i-1u].original_large_entry=0u;txn->splits[i-1u].physical_base=0u;
-        txn->splits[i-1u].leaf_flags=0u;txn->splits[i-1u].slot=0u;txn->split_count=i-1u;
+        txn->splits[index].parent_physical=0u;txn->splits[index].child_physical=0u;
+        txn->splits[index].original_large_entry=0u;txn->splits[index].physical_base=0u;
+        txn->splits[index].leaf_flags=0u;txn->splits[index].slot=0u;txn->split_count=index;
     }
     while(txn->allocation_count!=0u){
         const uint32_t i=txn->allocation_count-1u;const uint64_t physical=txn->allocations[i];
