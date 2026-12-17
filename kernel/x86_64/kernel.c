@@ -158,6 +158,13 @@ extern uint8_t page_map_level_4_table[];
 #define PAGE_2M_MASK 0x000fffffffe00000ull
 #define PAGE_1G_RESERVED_LOW_MASK 0x000000003fffe000ull
 #define PAGE_2M_RESERVED_LOW_MASK 0x00000000001fe000ull
+/* NX and bits 52-62 are unsupported until the CPU feature contract enables them. */
+#define PAGE_ENTRY_UNSUPPORTED_HIGH_MASK 0xfff0000000000000ull
+
+static int page_table_entry_high_bits_valid(uint64_t entry)
+{
+    return (entry & PAGE_ENTRY_UNSUPPORTED_HIGH_MASK) == 0u;
+}
 
 /*
  * Translate through the bootstrap's identity-mapped page-table pages.
@@ -180,6 +187,7 @@ static int page_table_translate_access_from_root(uint64_t root_physical,
     uint64_t effective_flags = PAGE_ENTRY_WRITABLE | PAGE_ENTRY_USER;
     const uint64_t pml4e = pml4[i4];
     if ((pml4e & PAGE_ENTRY_PRESENT) == 0u) return 0;
+    if (!page_table_entry_high_bits_valid(pml4e)) return -1;
     effective_flags &= pml4e;
     if ((pml4e & PAGE_ENTRY_LARGE) != 0u) return -1;
     const uint64_t pdpt_physical = pml4e & PAGE_ENTRY_ADDRESS_MASK;
@@ -187,6 +195,7 @@ static int page_table_translate_access_from_root(uint64_t root_physical,
     volatile uint64_t *pdpt = (volatile uint64_t *)(uintptr_t)pdpt_physical;
     const uint64_t pdpte = pdpt[i3];
     if ((pdpte & PAGE_ENTRY_PRESENT) == 0u) return 0;
+    if (!page_table_entry_high_bits_valid(pdpte)) return -1;
     effective_flags &= pdpte;
     /* 1 GiB leaves are not emitted by this bootstrap; reject them explicitly. */
     if ((pdpte & PAGE_ENTRY_LARGE) != 0u) return -1;
@@ -195,6 +204,7 @@ static int page_table_translate_access_from_root(uint64_t root_physical,
     volatile uint64_t *pd = (volatile uint64_t *)(uintptr_t)pd_physical;
     const uint64_t pde = pd[i2];
     if ((pde & PAGE_ENTRY_PRESENT) == 0u) return 0;
+    if (!page_table_entry_high_bits_valid(pde)) return -1;
     effective_flags &= pde;
     if ((pde & PAGE_ENTRY_LARGE) != 0u) {
         if ((pde & PAGE_2M_RESERVED_LOW_MASK) != 0u) return -1;
@@ -210,6 +220,7 @@ static int page_table_translate_access_from_root(uint64_t root_physical,
     volatile uint64_t *pt = (volatile uint64_t *)(uintptr_t)pt_physical;
     const uint64_t pte = pt[i1];
     if ((pte & PAGE_ENTRY_PRESENT) == 0u) return 0;
+    if (!page_table_entry_high_bits_valid(pte)) return -1;
     effective_flags &= pte;
     const uint64_t translated = (pte & PAGE_ENTRY_ADDRESS_MASK) | (virtual_address & 0xfffull);
     if (translated >= PHYSICAL_LIMIT) return -1;
@@ -1145,7 +1156,28 @@ static int page_table_detached_4k_translation_validation_test(void)
     pd_table[i2] = (pt & PAGE_ENTRY_ADDRESS_MASK) |
                    PAGE_ENTRY_PRESENT | PAGE_ENTRY_WRITABLE | PAGE_ENTRY_USER;
 
+    /* Reject unsupported high bits at every present level before dereference. */
+    translated = 0xfeedfacefeedfaceull;
+    root_table[i4] |= (1ull << 52u);
+    if (page_table_translate_from_root(root, virtual_address, &translated) != -1 ||
+        translated != 0xfeedfacefeedfaceull) return 0;
+    root_table[i4] &= ~(1ull << 52u);
+
+    pdpt_table[i3] |= (1ull << 52u);
+    if (page_table_translate_from_root(root, virtual_address, &translated) != -1 ||
+        translated != 0xfeedfacefeedfaceull) return 0;
+    pdpt_table[i3] &= ~(1ull << 52u);
+
+    pd_table[i2] |= (1ull << 52u);
+    if (page_table_translate_from_root(root, virtual_address, &translated) != -1 ||
+        translated != 0xfeedfacefeedfaceull) return 0;
+    pd_table[i2] &= ~(1ull << 52u);
+
     volatile uint64_t *leaf_table = (volatile uint64_t *)(uintptr_t)pt;
+    leaf_table[i1] = leaf;
+    leaf_table[i1] |= (1ull << 52u);
+    if (page_table_translate_from_root(root, virtual_address, &translated) != -1 ||
+        translated != 0xfeedfacefeedfaceull) return 0;
     leaf_table[i1] = leaf;
     if (page_table_translate_from_root(root, virtual_address, &translated) != 1 ||
         translated != data + (virtual_address & 0xfffull))
