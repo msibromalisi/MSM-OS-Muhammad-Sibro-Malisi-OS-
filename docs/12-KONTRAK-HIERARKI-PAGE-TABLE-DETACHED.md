@@ -9,6 +9,7 @@ Dokumen ini mencatat kontrak yang harus dipertahankan sebelum implementasi map/u
 ## Model kepemilikan
 
 - Halaman tabel harus berasal dari `page_table_page_allocate()` dan tercatat pada registry khusus page-table.
+- Pelepasan tabel hanya melalui `page_table_page_release()`. API PMM generik `physical_page_free()` menolak frame yang masih tercatat sebagai page-table; jalur internal khusus hanya dipakai setelah seluruh pemeriksaan release page-table lolos.
 - Setiap child hanya boleh memiliki satu parent pada hierarki detached.
 - Metadata relasi menyimpan indeks parent + 1 (nol berarti tidak ada parent) dan slot parent.
 - Bitmap referensi cepat harus konsisten dengan metadata parent eksak. Operasi link, unlink, dan release menolak metadata yang tidak konsisten.
