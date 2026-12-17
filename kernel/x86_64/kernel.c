@@ -1217,6 +1217,7 @@ static int page_table_transaction_map_leaf(struct page_table_transaction *txn,ui
 static int page_table_transaction_split_2m(struct page_table_transaction *txn,uint64_t pd_physical,uint32_t slot)
 {
     if(txn==(struct page_table_transaction *)0 || slot>=512u ||
+       txn->split_count>txn->split_capacity || txn->split_capacity>PAGE_TABLE_TXN_MAX_SPLITS ||
        txn->split_count>=txn->split_capacity || txn->split_count>=PAGE_TABLE_TXN_MAX_SPLITS ||
        txn->link_count>=txn->link_capacity || txn->allocation_count>=txn->allocation_capacity ||
        !page_table_transaction_contains_allocation(txn,pd_physical)) return 0;
@@ -1292,7 +1293,14 @@ static int page_table_transaction_rollback(struct page_table_transaction *txn)
     for(uint32_t i=0u;i<txn->split_count;++i){
         const struct page_table_transaction_split split=txn->splits[i];
         if(split.slot>=512u||!page_table_transaction_contains_allocation(txn,split.parent_physical)||
-           !page_table_transaction_contains_allocation(txn,split.child_physical))return 0;
+           !page_table_transaction_contains_allocation(txn,split.child_physical)||
+           (split.physical_base&(PAGE_MAPPING_SIZE_2M-1u))!=0u||
+           split.physical_base>=PHYSICAL_LIMIT||PAGE_MAPPING_SIZE_2M>PHYSICAL_LIMIT-split.physical_base||
+           (split.leaf_flags&~PAGE_SPLIT_LEAF_FLAGS)!=0u||
+           (split.leaf_flags&PAGE_ENTRY_PRESENT)==0u||
+           split.original_large_entry!=(split.physical_base|split.leaf_flags|PAGE_ENTRY_LARGE))return 0;
+        for(uint32_t j=0u;j<i;++j)
+            if(txn->splits[j].parent_physical==split.parent_physical&&txn->splits[j].slot==split.slot)return 0;
         int matching_link=0;
         for(uint32_t j=0u;j<txn->link_count;++j)
             if(txn->links[j].parent_physical==split.parent_physical&&txn->links[j].child_physical==split.child_physical&&txn->links[j].slot==split.slot)matching_link=1;
