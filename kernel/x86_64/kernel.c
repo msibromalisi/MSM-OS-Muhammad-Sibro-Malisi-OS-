@@ -1202,6 +1202,11 @@ static int page_table_transaction_map_leaf(struct page_table_transaction *txn,ui
     if(txn==(struct page_table_transaction *)0 || txn->leaf_count>=txn->leaf_capacity || txn->leaf_count>=PAGE_TABLE_TXN_MAX_LEAVES ||
        slot>=512u || !page_table_transaction_contains_allocation(txn,table_physical)) return 0;
     uint64_t entry=0u;
+    if(frame_physical<FIRST_ALLOCATABLE_ADDRESS || frame_physical>=PHYSICAL_LIMIT ||
+       (frame_physical&((uint64_t)PAGE_SIZE-1u))!=0u) return 0;
+    const uint32_t frame_page=(uint32_t)(frame_physical>>PAGE_SHIFT);
+    /* Never create a leaf that points at a reserved, free, or unowned frame. */
+    if(!page_is_owned(frame_page) || !page_is_allocated(frame_page)) return 0;
     if(!page_table_leaf_entry_build(frame_physical,flags,&entry)) return 0;
     volatile uint64_t *table=(volatile uint64_t *)(uintptr_t)table_physical;
     if(table[slot]!=0u) return 0;
@@ -1387,8 +1392,12 @@ static int page_table_transaction_validation_test(void)
     if(!page_table_transaction_rollback(&txn)||!physical_page_free(data)||physical_pages_allocated!=before||!physical_memory_accounting_valid())return 0;
     /* Invalid frame/flags/slot and occupied slot must leave journal unchanged. */
     page_table_transaction_initialize(&txn,1u);const uint64_t only=page_table_transaction_allocate(&txn);
-    if(only==0u||page_table_transaction_map_leaf(&txn,only,512u,FIRST_ALLOCATABLE_ADDRESS,PAGE_ENTRY_PRESENT)||
+    const uint64_t released_frame=physical_page_allocate();
+    if(only==0u||released_frame==0u||!physical_page_free(released_frame)||
+       page_table_transaction_map_leaf(&txn,only,512u,FIRST_ALLOCATABLE_ADDRESS,PAGE_ENTRY_PRESENT)||
        page_table_transaction_map_leaf(&txn,only,1u,PHYSICAL_LIMIT,PAGE_ENTRY_PRESENT)||
+       page_table_transaction_map_leaf(&txn,only,1u,FIRST_ALLOCATABLE_ADDRESS,PAGE_ENTRY_PRESENT)||
+       page_table_transaction_map_leaf(&txn,only,1u,released_frame,PAGE_ENTRY_PRESENT)||
        page_table_transaction_map_leaf(&txn,only,1u,FIRST_ALLOCATABLE_ADDRESS,PAGE_ENTRY_WRITABLE)||
        txn.leaf_count!=0u||!page_table_transaction_rollback(&txn)||physical_pages_allocated!=before||!physical_memory_accounting_valid())return 0;
     /* Split a mapped detached 2 MiB leaf and verify translation remains identical. */
