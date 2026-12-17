@@ -1205,6 +1205,78 @@ static int page_table_detached_4k_translation_validation_test(void)
     return 1;
 }
 
+static int page_table_detached_2m_translation_validation_test(void)
+{
+    const uint32_t allocated_before = physical_pages_allocated;
+    const uint64_t root = page_table_page_allocate();
+    const uint64_t pdpt = page_table_page_allocate();
+    const uint64_t pd = page_table_page_allocate();
+    const uint64_t virtual_address = 0x00612345ull;
+    const uint64_t physical_base = 0x02000000ull;
+    const uint32_t i4 = (uint32_t)((virtual_address >> 39u) & 0x1ffu);
+    const uint32_t i3 = (uint32_t)((virtual_address >> 30u) & 0x1ffu);
+    const uint32_t i2 = (uint32_t)((virtual_address >> 21u) & 0x1ffu);
+    uint64_t translated = 0xfeedfacefeedfaceull;
+    uint64_t effective_flags = 0xfeedfacefeedfaceull;
+
+    if (root == 0u || pdpt == 0u || pd == 0u ||
+        !page_table_detached_link_child(root, i4, pdpt,
+                                        PAGE_ENTRY_PRESENT | PAGE_ENTRY_WRITABLE | PAGE_ENTRY_USER) ||
+        !page_table_detached_link_child(pdpt, i3, pd,
+                                        PAGE_ENTRY_PRESENT | PAGE_ENTRY_WRITABLE | PAGE_ENTRY_USER))
+        return 0;
+
+    volatile uint64_t *pd_table = (volatile uint64_t *)(uintptr_t)pd;
+    const uint64_t huge_flags = PAGE_ENTRY_PRESENT | PAGE_ENTRY_WRITABLE |
+                                PAGE_ENTRY_USER | PAGE_ENTRY_LARGE;
+    pd_table[i2] = physical_base | huge_flags;
+    if (page_table_translate_access_from_root(root, virtual_address, &translated,
+                                              &effective_flags) != 1 ||
+        translated != (physical_base | (virtual_address & 0x1fffffull)) ||
+        effective_flags != (PAGE_ENTRY_PRESENT | PAGE_ENTRY_WRITABLE | PAGE_ENTRY_USER))
+        return 0;
+
+    /* A read-only ancestor must restrict the huge-page leaf's effective access. */
+    volatile uint64_t *root_table = (volatile uint64_t *)(uintptr_t)root;
+    root_table[i4] &= ~PAGE_ENTRY_WRITABLE;
+    effective_flags = 0xfeedfacefeedfaceull;
+    if (page_table_translate_access_from_root(root, virtual_address, &translated,
+                                              &effective_flags) != 1 ||
+        effective_flags != (PAGE_ENTRY_PRESENT | PAGE_ENTRY_USER)) return 0;
+    root_table[i4] |= PAGE_ENTRY_WRITABLE;
+
+    /* Reserved alignment bits in a 2 MiB PDE must be rejected. */
+    pd_table[i2] = physical_base | huge_flags | (1ull << 13u);
+    translated = 0xfeedfacefeedfaceull;
+    if (page_table_translate_from_root(root, virtual_address, &translated) != -1 ||
+        translated != 0xfeedfacefeedfaceull) return 0;
+
+    /* A huge-page physical base outside the managed window must be rejected. */
+    pd_table[i2] = PHYSICAL_LIMIT | huge_flags;
+    translated = 0xfeedfacefeedfaceull;
+    if (page_table_translate_from_root(root, virtual_address, &translated) != -1 ||
+        translated != 0xfeedfacefeedfaceull) return 0;
+
+    /* A non-present huge-page entry preserves the caller's output sentinel. */
+    pd_table[i2] = 0u;
+    translated = 0xfeedfacefeedfaceull;
+    effective_flags = 0xfeedfacefeedfaceull;
+    if (page_table_translate_access_from_root(root, virtual_address, &translated,
+                                              &effective_flags) != 0 ||
+        translated != 0xfeedfacefeedfaceull ||
+        effective_flags != 0xfeedfacefeedfaceull) return 0;
+
+    if (!page_table_detached_unlink_child(pdpt, i3, pd) ||
+        !page_table_detached_unlink_child(root, i4, pdpt) ||
+        !page_table_page_release(pd) ||
+        !page_table_page_release(pdpt) ||
+        !page_table_page_release(root) ||
+        physical_pages_allocated != allocated_before ||
+        !physical_memory_accounting_valid()) return 0;
+
+    return 1;
+}
+
 __attribute__((noreturn))
 void kernel_main(uint32_t multiboot_information_address)
 {
@@ -1299,6 +1371,12 @@ void kernel_main(uint32_t multiboot_information_address)
         qemu_debug_exit(0x11u);
     }
     serial_write_string("MSM_OS_X86_64_VMM_DETACHED_4K_OK\n");
+
+    if (!page_table_detached_2m_translation_validation_test()) {
+        serial_write_string("MSM_OS_X86_64_VMM_DETACHED_2M_FAIL\n");
+        qemu_debug_exit(0x11u);
+    }
+    serial_write_string("MSM_OS_X86_64_VMM_DETACHED_2M_OK\n");
     serial_write_string("MSM_OS_X86_64_PMM_ACCOUNTING_OK\n");
     serial_write_string("MSM_OS_X86_64_PMM_OK\n");
     serial_write_string("MSM_OS_X86_64_BOOT_OK\n");
