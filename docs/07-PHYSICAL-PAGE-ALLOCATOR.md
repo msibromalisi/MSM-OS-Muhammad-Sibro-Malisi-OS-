@@ -28,7 +28,7 @@ Jika berhasil, kernel menulis `MSM_OS_X86_64_PMM_OK`. Jika gagal, kernel menulis
 
 ## Batasan penting
 
-- `physical_page_free` hanya melepas halaman yang benar-benar dimiliki allocator; halaman reserved, alamat tidak sejajar, alamat di luar batas, dan double-free ditolak.
+- `physical_page_free` hanya melepas halaman data yang benar-benar dimiliki allocator; halaman reserved, alamat tidak sejajar, alamat di luar batas, double-free, dan frame yang terdaftar sebagai page-table ditolak. Pelepasan page-table wajib melalui `page_table_page_release` agar registry khusus tidak tertinggal.
 - Bitmap kepemilikan terpisah mencegah kernel image, metadata boot, dan halaman reserved dilepas secara tidak sengaja.
 - Belum ada lock atau sinkronisasi SMP; implementasi hanya untuk satu CPU dan interrupt dinonaktifkan.
 - Belum ada virtual memory manager, heap, page-table mapping API, NUMA, atau dukungan RAM di atas 1 GiB.
@@ -48,3 +48,8 @@ Boot smoke test juga melakukan satu pemindaian diagnostik terhadap seluruh bitma
 ## Validasi pelepasan halaman
 
 Smoke test melepas satu halaman hasil alokasi, memeriksa perubahan penghitung, menolak double-free, menolak pelepasan halaman reserved, menolak alamat tidak sejajar, lalu mengalokasikan halaman lagi. Bitmap kepemilikan terpisah memastikan hanya halaman yang dialokasikan melalui API ini yang dapat dilepas. Implementasi tetap single-CPU dan belum memiliki sinkronisasi SMP.
+
+
+## Pemisahan lifecycle halaman page-table
+
+API PMM generik menolak frame yang tercatat pada registry page-table. Jalur khusus `page_table_page_release` melakukan pemeriksaan metadata parent, status referensi, ownership PMM, dan seluruh 512 entry kosong sebelum memakai jalur pelepasan internal yang diizinkan untuk page-table. Tes boot memastikan pemanggilan `physical_page_free` langsung terhadap page-table gagal tanpa mengubah registry, ownership, allocation bitmap, atau accounting. Ini mencegah frame yang masih dikenali sebagai struktur paging kembali beredar sebagai halaman bebas.
