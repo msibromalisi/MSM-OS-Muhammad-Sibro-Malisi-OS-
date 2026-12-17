@@ -68,7 +68,7 @@ Kapasitas setiap journal dibatasi oleh konstanta implementasi. Kapasitas bukan a
 
 - Parent, child, dan tabel leaf harus tercatat sebagai alokasi page-table dalam transaksi yang sama.
 - Frame fisik leaf bukan milik transaksi. Sebelum menulis leaf, API memverifikasi bahwa frame berada pada rentang yang dikelola, aligned 4 KiB, berstatus allocated, dan tercatat owned oleh PMM. Frame tetap milik pemanggil; transaksi hanya mengubah entry page-table dan tidak membebaskan frame data saat rollback. Pemanggil bertanggung jawab atas lifetime serta pelepasannya.
-- API leaf saat ini hanya membangun entry 4 KiB pada tabel PT yang dialokasikan transaksi; API menolak frame reserved, free, atau unowned. Ini bukan pemetaan virtual aktif dan bukan pengganti validasi jalur lengkap.
+- API leaf saat ini hanya membangun entry 4 KiB pada tabel PT yang dialokasikan transaksi; API menolak frame reserved, free, unowned, serta frame yang sudah diregistrasikan sebagai page-table backing. Ini bukan pemetaan virtual aktif dan bukan pengganti validasi jalur lengkap.
 - Transaksi hanya boleh mengubah hierarki detached. Root aktif, CR3, TLB, dan tabel yang digunakan CPU tidak disentuh.
 
 ### Status transaksi dan rollback
