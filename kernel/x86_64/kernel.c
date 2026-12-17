@@ -205,7 +205,9 @@ static int page_mapping_preflight(uint64_t virtual_address,
     allowed_flags = PAGE_ENTRY_ALLOWED_FLAGS;
     if (page_size == PAGE_MAPPING_SIZE_2M) allowed_flags |= PAGE_ENTRY_LARGE;
     if ((flags & PAGE_ENTRY_PRESENT) == 0u ||
-        (flags & ~allowed_flags) != 0u) return 0;
+        (flags & ~allowed_flags) != 0u ||
+        (page_size == PAGE_MAPPING_SIZE_2M && (flags & PAGE_ENTRY_LARGE) == 0u) ||
+        (page_size == PAGE_MAPPING_SIZE_4K && (flags & PAGE_ENTRY_LARGE) != 0u)) return 0;
 
     candidate.virtual_address = virtual_address;
     candidate.physical_address = physical_address;
@@ -248,9 +250,9 @@ static int page_mapping_preflight_validation_test(void)
                                PAGE_ENTRY_PRESENT, &plan) ||
         plan.virtual_address != sentinel.virtual_address ||
         plan.physical_address != sentinel.physical_address) return 0;
-    if (page_mapping_preflight(0x00007fffffe00000ull, 0x02000000ull,
-                               PAGE_MAPPING_SIZE_2M, PAGE_MAPPING_SIZE_2M,
-                               PAGE_ENTRY_PRESENT | PAGE_ENTRY_LARGE, &plan)) return 0;
+    if (page_mapping_preflight(0x00007ffffffffff000ull, 0x02000000ull,
+                               PAGE_SIZE * 2ull, PAGE_MAPPING_SIZE_4K,
+                               PAGE_ENTRY_PRESENT, &plan)) return 0;
     if (page_mapping_preflight(0x00400001ull, 0x02000000ull,
                                PAGE_MAPPING_SIZE_4K, PAGE_MAPPING_SIZE_4K,
                                PAGE_ENTRY_PRESENT, &plan)) return 0;
