@@ -1169,7 +1169,9 @@ static void page_table_transaction_initialize(struct page_table_transaction *txn
 
 static int page_table_transaction_contains_allocation(const struct page_table_transaction *txn, uint64_t physical)
 {
-    if (txn == (const struct page_table_transaction *)0) return 0;
+    if (txn == (const struct page_table_transaction *)0 ||
+        txn->allocation_count > txn->allocation_capacity ||
+        txn->allocation_capacity > PAGE_TABLE_TXN_MAX_ALLOCATIONS) return 0;
     for (uint32_t i = 0u; i < txn->allocation_count; ++i)
         if (txn->allocations[i] == physical) return 1;
     return 0;
@@ -1238,19 +1240,46 @@ static int page_table_transaction_validation_test(void)
         physical_pages_allocated != allocated_before + 3u) return 0;
     if (!page_table_transaction_rollback(&txn) || txn.allocation_count != 0u || txn.link_count != 0u ||
         physical_pages_allocated != allocated_before || !physical_memory_accounting_valid()) return 0;
+
     page_table_transaction_initialize(&txn, 0u);
     if (page_table_transaction_allocate(&txn) != 0u || txn.allocation_count != 0u ||
         physical_pages_allocated != allocated_before) return 0;
+
     page_table_transaction_initialize(&txn, PAGE_TABLE_TXN_MAX_ALLOCATIONS + 1u);
-    if (txn.allocation_capacity != PAGE_TABLE_TXN_MAX_ALLOCATIONS || !page_table_transaction_rollback(&txn)) return 0;
-    page_table_transaction_initialize(&txn, 2u);
-    const uint64_t parent = page_table_transaction_allocate(&txn);
+    if (txn.allocation_capacity != PAGE_TABLE_TXN_MAX_ALLOCATIONS ||
+        txn.link_capacity != PAGE_TABLE_TXN_MAX_LINKS || !page_table_transaction_rollback(&txn)) return 0;
+
+    /* Nested links must be undone deepest-first before any table is released. */
+    page_table_transaction_initialize(&txn, 4u);
+    txn.link_capacity = 2u; /* Keep four allocations but deliberately bound links to two. */
+    const uint64_t root = page_table_transaction_allocate(&txn);
     const uint64_t child = page_table_transaction_allocate(&txn);
-    if (parent == 0u || child == 0u ||
-        !page_table_transaction_link_child(&txn, parent, 5u, child, PAGE_ENTRY_PRESENT | PAGE_ENTRY_WRITABLE) ||
-        txn.link_count != 1u || physical_pages_allocated != allocated_before + 2u) return 0;
+    const uint64_t grandchild = page_table_transaction_allocate(&txn);
+    const uint64_t spare = page_table_transaction_allocate(&txn);
+    if (root == 0u || child == 0u || grandchild == 0u || spare == 0u ||
+        !page_table_transaction_link_child(&txn, root, 5u, child, PAGE_ENTRY_PRESENT | PAGE_ENTRY_WRITABLE) ||
+        !page_table_transaction_link_child(&txn, child, 9u, grandchild, PAGE_ENTRY_PRESENT | PAGE_ENTRY_WRITABLE) ||
+        txn.link_count != 2u) return 0;
+
+    /* Full link journal must reject a third edge without changing the parent slot. */
+    if (page_table_transaction_link_child(&txn, root, 6u, spare, PAGE_ENTRY_PRESENT | PAGE_ENTRY_WRITABLE) ||
+        txn.link_count != 2u ||
+        ((volatile uint64_t *)(uintptr_t)root)[6] != 0u) return 0;
+
     if (!page_table_transaction_rollback(&txn) || txn.allocation_count != 0u || txn.link_count != 0u ||
+        page_table_page_is_registered((uint32_t)(root >> PAGE_SHIFT)) ||
+        page_table_page_is_registered((uint32_t)(child >> PAGE_SHIFT)) ||
+        page_table_page_is_registered((uint32_t)(grandchild >> PAGE_SHIFT)) ||
+        page_table_page_is_registered((uint32_t)(spare >> PAGE_SHIFT)) ||
         physical_pages_allocated != allocated_before || !physical_memory_accounting_valid()) return 0;
+
+    /* A failed link to an unowned child must not consume journal capacity. */
+    page_table_transaction_initialize(&txn, 1u);
+    const uint64_t lone = page_table_transaction_allocate(&txn);
+    if (lone == 0u || page_table_transaction_link_child(&txn, lone, 1u,
+        FIRST_ALLOCATABLE_ADDRESS, PAGE_ENTRY_PRESENT) || txn.link_count != 0u ||
+        !page_table_transaction_rollback(&txn) || physical_pages_allocated != allocated_before ||
+        !physical_memory_accounting_valid()) return 0;
     return 1;
 }
 
