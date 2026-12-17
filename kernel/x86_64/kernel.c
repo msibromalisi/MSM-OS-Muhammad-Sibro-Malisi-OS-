@@ -1380,14 +1380,26 @@ static int page_table_transaction_validation_test(void)
        page_table_transaction_map_leaf(&txn,only,1u,PHYSICAL_LIMIT,PAGE_ENTRY_PRESENT)||
        page_table_transaction_map_leaf(&txn,only,1u,FIRST_ALLOCATABLE_ADDRESS,PAGE_ENTRY_WRITABLE)||
        txn.leaf_count!=0u||!page_table_transaction_rollback(&txn)||physical_pages_allocated!=before||!physical_memory_accounting_valid())return 0;
-    /* Split a detached 2 MiB leaf into 512 exact 4 KiB entries, then rollback. */
-    page_table_transaction_initialize(&txn,2u);
+    /* Split a mapped detached 2 MiB leaf and verify translation remains identical. */
+    page_table_transaction_initialize(&txn,4u);
+    const uint64_t split_root=page_table_transaction_allocate(&txn);
+    const uint64_t split_pdpt=page_table_transaction_allocate(&txn);
     const uint64_t split_pd=page_table_transaction_allocate(&txn);
-    if(split_pd==0u)return 0;
+    if(split_root==0u||split_pdpt==0u||split_pd==0u||
+       !page_table_transaction_link_child(&txn,split_root,0u,split_pdpt,
+           PAGE_ENTRY_PRESENT|PAGE_ENTRY_WRITABLE|PAGE_ENTRY_USER)||
+       !page_table_transaction_link_child(&txn,split_pdpt,0u,split_pd,
+           PAGE_ENTRY_PRESENT|PAGE_ENTRY_WRITABLE|PAGE_ENTRY_USER))return 0;
     volatile uint64_t *split_entries=(volatile uint64_t *)(uintptr_t)split_pd;
     const uint64_t original_large=0x02000000ull|PAGE_ENTRY_PRESENT|PAGE_ENTRY_WRITABLE|PAGE_ENTRY_USER|PAGE_ENTRY_LARGE;
     split_entries[23]=original_large;
-    if(!page_table_transaction_split_2m(&txn,split_pd,23u)||txn.split_count!=1u||txn.link_count!=1u||txn.allocation_count!=2u)return 0;
+    const uint64_t split_virtual=(23ull*PAGE_MAPPING_SIZE_2M)+(257ull*PAGE_MAPPING_SIZE_4K)+0x167ull;
+    uint64_t split_translated=0xfeedfacefeedfaceull,split_permissions=0u;
+    if(page_table_translate_access_from_root(split_root,split_virtual,&split_translated,&split_permissions)!=1||
+       split_translated!=0x02000000ull+(257ull*PAGE_MAPPING_SIZE_4K)+0x167ull||
+       split_permissions!=(PAGE_ENTRY_PRESENT|PAGE_ENTRY_WRITABLE|PAGE_ENTRY_USER))return 0;
+    if(!page_table_transaction_split_2m(&txn,split_pd,23u)||txn.split_count!=1u||
+       txn.link_count!=3u||txn.allocation_count!=4u)return 0;
     const uint64_t split_pt=txn.splits[0].child_physical;
     volatile uint64_t *split_table=(volatile uint64_t *)(uintptr_t)split_pt;
     for(uint32_t i=0u;i<512u;++i){
@@ -1395,9 +1407,13 @@ static int page_table_transaction_validation_test(void)
             PAGE_ENTRY_PRESENT|PAGE_ENTRY_WRITABLE|PAGE_ENTRY_USER;
         if(split_table[i]!=expected)return 0;
     }
+    split_translated=0xfeedfacefeedfaceull;split_permissions=0u;
+    if(page_table_translate_access_from_root(split_root,split_virtual,&split_translated,&split_permissions)!=1||
+       split_translated!=0x02000000ull+(257ull*PAGE_MAPPING_SIZE_4K)+0x167ull||
+       split_permissions!=(PAGE_ENTRY_PRESENT|PAGE_ENTRY_WRITABLE|PAGE_ENTRY_USER))return 0;
     const uint64_t saved_split_leaf=split_table[257];
     split_table[257]=saved_split_leaf|PAGE_ENTRY_ACCESSED;
-    if(page_table_transaction_rollback(&txn)||txn.split_count!=1u||txn.link_count!=1u||txn.allocation_count!=2u||
+    if(page_table_transaction_rollback(&txn)||txn.split_count!=1u||txn.link_count!=3u||txn.allocation_count!=4u||
        split_table[257]!=(saved_split_leaf|PAGE_ENTRY_ACCESSED))return 0;
     split_table[257]=saved_split_leaf;
     if(!page_table_transaction_rollback(&txn)||split_entries[23]!=0u||
