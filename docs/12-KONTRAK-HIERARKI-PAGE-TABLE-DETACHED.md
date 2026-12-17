@@ -86,3 +86,18 @@ Urutan ini menjaga syarat bahwa child harus kosong sebelum unlink dan tabel haru
 ### Batas yang masih berlaku
 
 Journal ini belum merupakan API map/unmap virtual yang siap dipakai kernel. Belum ada pemetaan aktif, penggantian CR3, invalidasi TLB, sinkronisasi SMP, pemecahan huge-page, atau manajemen lifetime frame data. Sebelum fitur tersebut tersedia, jangan gunakan transaksi detached sebagai mekanisme pemetaan proses atau heap.
+
+## Pemecahan huge-page 2 MiB secara detached dan transactional
+
+Tahap eksperimental berikutnya menyediakan pemecahan satu PDE 2 MiB di dalam page-directory detached yang dimiliki transaksi:
+
+- PDE harus present dan memiliki bit large.
+- Physical base harus aligned 2 MiB dan seluruh rentang 2 MiB harus berada di bawah `PHYSICAL_LIMIT`.
+- Reserved low bits, unsupported high bits, dan PAT pada huge-page ditolak. PAT sengaja ditolak karena pemetaan PAT 2 MiB ke PAT 4 KiB belum menjadi kontrak yang didukung.
+- Tabel PT baru disiapkan lengkap dengan 512 leaf 4 KiB sebelum parent PDE diganti.
+- Journal split mencatat parent, child, slot, PDE asli, physical base, dan flags leaf.
+- Rollback memverifikasi seluruh 512 leaf sama persis dengan hasil yang diharapkan sebelum perubahan, membersihkan leaf, melepas link child, mengembalikan PDE 2 MiB asli, lalu melepaskan tabel yang dialokasikan.
+
+Split ini hanya berlaku pada hierarki detached dan transaksi single-threaded. Tidak ada perubahan root aktif, CR3, atau TLB. Frame fisik yang ditunjuk oleh leaf tetap berada di luar kepemilikan transaksi; split hanya mengubah representasi page-table, bukan mengalokasikan atau membebaskan frame data.
+
+**Belum didukung:** PAT, NX, 1 GiB huge-page, splitting pada root aktif, TLB invalidation/shootdown, serta sinkronisasi SMP. QEMU CI tidak membuktikan kompatibilitas hardware fisik.
