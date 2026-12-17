@@ -71,7 +71,9 @@ Kapasitas setiap journal dibatasi oleh konstanta implementasi. Kapasitas bukan a
 - API leaf saat ini hanya membangun entry 4 KiB; bukan pemetaan virtual aktif dan bukan pengganti validasi jalur lengkap.
 - Transaksi hanya boleh mengubah hierarki detached. Root aktif, CR3, TLB, dan tabel yang digunakan CPU tidak disentuh.
 
-### Urutan commit/rollback
+### Status transaksi dan rollback
+
+Belum ada API commit transaksi yang memindahkan ownership hierarki detached ke pemanggil. API yang tersedia saat ini adalah konstruksi dan rollback; jangan menganggap transaksi telah memiliki lifecycle commit yang siap dipakai.
 
 Rollback melakukan validasi seluruh kapasitas dan catatan journal sebelum perubahan destruktif pertama. Untuk setiap leaf, nilai entry saat ini harus sama persis dengan nilai yang dicatat ketika entry dibuat. Jika ada perubahan eksternal, rollback berhenti (fail-closed) dan tidak menghapus entry yang tidak lagi dimiliki transaksi.
 
@@ -96,8 +98,8 @@ Tahap eksperimental berikutnya menyediakan pemecahan satu PDE 2 MiB di dalam pag
 - Reserved low bits, unsupported high bits, dan PAT pada huge-page ditolak. PAT sengaja ditolak karena pemetaan PAT 2 MiB ke PAT 4 KiB belum menjadi kontrak yang didukung.
 - Tabel PT baru disiapkan lengkap dengan 512 leaf 4 KiB sebelum parent PDE diganti.
 - Journal split mencatat parent, child, slot, PDE asli, physical base, dan flags leaf.
-- Rollback memverifikasi seluruh 512 leaf sama persis dengan hasil yang diharapkan sebelum perubahan, membersihkan leaf, melepas link child, mengembalikan PDE 2 MiB asli, lalu melepaskan tabel yang dialokasikan.
+- Rollback memverifikasi seluruh 512 leaf sama persis dengan hasil yang diharapkan sebelum perubahan, membersihkan leaf, melepas link child, lalu melepaskan seluruh tabel yang dialokasikan transaksi. Karena parent PD juga merupakan alokasi transaksi, slot PDE split dibiarkan kosong; PDE 2 MiB lama tidak dipulihkan ke tabel yang akan segera dilepas.
 
-Split ini hanya berlaku pada hierarki detached dan transaksi single-threaded. Tidak ada perubahan root aktif, CR3, atau TLB. Frame fisik yang ditunjuk oleh leaf tetap berada di luar kepemilikan transaksi; split hanya mengubah representasi page-table, bukan mengalokasikan atau membebaskan frame data.
+Setelah rollback berhasil, seluruh penghitung dan record journal harus dikosongkan agar tidak menyimpan alamat halaman yang sudah dilepas. Split ini hanya berlaku pada hierarki detached dan transaksi single-threaded. Tidak ada perubahan root aktif, CR3, atau TLB. Frame fisik yang ditunjuk oleh leaf tetap berada di luar kepemilikan transaksi; split hanya mengubah representasi page-table, bukan mengalokasikan atau membebaskan frame data.
 
 **Belum didukung:** PAT, NX, 1 GiB huge-page, splitting pada root aktif, TLB invalidation/shootdown, serta sinkronisasi SMP. QEMU CI tidak membuktikan kompatibilitas hardware fisik.
