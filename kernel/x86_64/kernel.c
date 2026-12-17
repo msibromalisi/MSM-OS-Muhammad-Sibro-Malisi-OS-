@@ -1253,6 +1253,9 @@ static int page_table_transaction_unmap_leaf(struct page_table_transaction *txn,
        txn->leaf_count>txn->leaf_capacity ||
        txn->leaf_capacity>PAGE_TABLE_TXN_MAX_LEAVES ||
        slot>=512u ||
+       table_physical<FIRST_ALLOCATABLE_ADDRESS ||
+       table_physical>=PHYSICAL_LIMIT ||
+       (table_physical&((uint64_t)PAGE_SIZE-1u))!=0u ||
        !page_table_transaction_contains_allocation(txn,table_physical) ||
        !page_table_page_is_registered((uint32_t)(table_physical>>PAGE_SHIFT))) return 0;
 
@@ -1270,7 +1273,7 @@ static int page_table_transaction_unmap_leaf(struct page_table_transaction *txn,
     if(leaf.frame_physical<FIRST_ALLOCATABLE_ADDRESS ||
        leaf.frame_physical>=PHYSICAL_LIMIT ||
        (leaf.frame_physical&((uint64_t)PAGE_SIZE-1u))!=0u ||
-       leaf.expected_entry==0u ||
+       (leaf.expected_entry&PAGE_ENTRY_PRESENT)==0u ||
        leaf.expected_entry!=(leaf.frame_physical|
            ((uint64_t)leaf.expected_entry&~PAGE_ENTRY_ADDRESS_MASK))) return 0;
 
@@ -1529,9 +1532,10 @@ static int page_table_transaction_validation_test(void)
        physical_page_free(unmap_data))return 0;
     physical_page_mapping_references[(uint32_t)(unmap_data>>PAGE_SHIFT)]=1u;
     if(page_table_transaction_unmap_leaf(&txn,unmap_pt,31u)||
-       txn.leaf_count!=2u||
-       ((volatile uint64_t *)(uintptr_t)unmap_pt)[31]==0u||
-       ((volatile uint64_t *)(uintptr_t)unmap_pt)[32]==0u)return 0;
+       txn.leaf_count!=1u||
+       ((volatile uint64_t *)(uintptr_t)unmap_pt)[31]!=0u||
+       ((volatile uint64_t *)(uintptr_t)unmap_pt)[32]==0u||
+       physical_page_mapping_references[(uint32_t)(unmap_data>>PAGE_SHIFT)]!=1u)return 0;
     physical_page_mapping_references[(uint32_t)(unmap_data>>PAGE_SHIFT)]=2u;
     const uint64_t unmap_saved=((volatile uint64_t *)(uintptr_t)unmap_pt)[32];
     ((volatile uint64_t *)(uintptr_t)unmap_pt)[32]=unmap_saved|PAGE_ENTRY_ACCESSED;
