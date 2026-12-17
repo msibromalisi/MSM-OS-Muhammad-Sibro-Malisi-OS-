@@ -1283,6 +1283,21 @@ static int page_table_detached_2m_translation_validation_test(void)
     if (page_table_translate_from_root(root, virtual_address, &translated) != -1 ||
         translated != 0xfeedfacefeedfaceull) return 0;
 
+    /* High reserved/NX bits are rejected on a 2 MiB leaf too. */
+    pd_table[i2] = physical_base | huge_flags | (1ull << 63u);
+    translated = 0xfeedfacefeedfaceull;
+    if (page_table_translate_from_root(root, virtual_address, &translated) != -1 ||
+        translated != 0xfeedfacefeedfaceull) return 0;
+
+    /* A 1 GiB leaf is unsupported by this bootstrap walker. */
+    volatile uint64_t *pdpt_table = (volatile uint64_t *)(uintptr_t)pdpt;
+    pdpt_table[i3] = physical_base | PAGE_ENTRY_PRESENT | PAGE_ENTRY_LARGE;
+    translated = 0xfeedfacefeedfaceull;
+    if (page_table_translate_from_root(root, virtual_address, &translated) != -1 ||
+        translated != 0xfeedfacefeedfaceull) return 0;
+    pdpt_table[i3] = (pd & PAGE_ENTRY_ADDRESS_MASK) |
+                     PAGE_ENTRY_PRESENT | PAGE_ENTRY_WRITABLE | PAGE_ENTRY_USER;
+
     /* A huge-page physical base outside the managed window must be rejected. */
     pd_table[i2] = PHYSICAL_LIMIT | huge_flags;
     translated = 0xfeedfacefeedfaceull;
