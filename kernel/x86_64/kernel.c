@@ -166,6 +166,118 @@ static int page_table_entry_high_bits_valid(uint64_t entry)
     return (entry & PAGE_ENTRY_UNSUPPORTED_HIGH_MASK) == 0u;
 }
 
+
+/*
+ * Pure mapping preflight. This computes a validated request only; it does
+ * not allocate pages, inspect ownership, or mutate any page-table entry.
+ */
+#define PAGE_MAPPING_SIZE_4K 4096ull
+#define PAGE_MAPPING_SIZE_2M 0x200000ull
+
+struct page_mapping_plan {
+    uint64_t virtual_address;
+    uint64_t physical_address;
+    uint64_t length;
+    uint64_t flags;
+    uint64_t page_size;
+};
+
+static int page_mapping_preflight(uint64_t virtual_address,
+                                  uint64_t physical_address,
+                                  uint64_t length,
+                                  uint64_t page_size,
+                                  uint64_t flags,
+                                  struct page_mapping_plan *plan_out)
+{
+    uint64_t allowed_flags;
+    struct page_mapping_plan candidate;
+
+    if (plan_out == (struct page_mapping_plan *)0) return 0;
+    if (page_size != PAGE_MAPPING_SIZE_4K &&
+        page_size != PAGE_MAPPING_SIZE_2M) return 0;
+    if (length == 0u || (length % page_size) != 0u) return 0;
+    if ((virtual_address & (page_size - 1u)) != 0u ||
+        (physical_address & (page_size - 1u)) != 0u) return 0;
+    if (!virtual_address_range_is_canonical(virtual_address, length)) return 0;
+    if (physical_address >= PHYSICAL_LIMIT ||
+        length > PHYSICAL_LIMIT - physical_address) return 0;
+
+    allowed_flags = PAGE_ENTRY_ALLOWED_FLAGS;
+    if (page_size == PAGE_MAPPING_SIZE_2M) allowed_flags |= PAGE_ENTRY_LARGE;
+    if ((flags & PAGE_ENTRY_PRESENT) == 0u ||
+        (flags & ~allowed_flags) != 0u ||
+        (page_size == PAGE_MAPPING_SIZE_2M && (flags & PAGE_ENTRY_LARGE) == 0u) ||
+        (page_size == PAGE_MAPPING_SIZE_4K && (flags & PAGE_ENTRY_LARGE) != 0u)) return 0;
+
+    candidate.virtual_address = virtual_address;
+    candidate.physical_address = physical_address;
+    candidate.length = length;
+    candidate.flags = flags;
+    candidate.page_size = page_size;
+    *plan_out = candidate;
+    return 1;
+}
+
+static int page_mapping_preflight_validation_test(void)
+{
+    struct page_mapping_plan plan;
+    const struct page_mapping_plan sentinel = {
+        0x1111111111111111ull, 0x2222222222222222ull,
+        0x3333333333333333ull, 0x4444444444444444ull,
+        0x5555555555555555ull
+    };
+
+    plan = sentinel;
+    if (!page_mapping_preflight(0x00400000ull, 0x02000000ull,
+                                PAGE_MAPPING_SIZE_4K, PAGE_MAPPING_SIZE_4K,
+                                PAGE_ENTRY_PRESENT | PAGE_ENTRY_WRITABLE,
+                                &plan) ||
+        plan.virtual_address != 0x00400000ull ||
+        plan.physical_address != 0x02000000ull ||
+        plan.length != PAGE_MAPPING_SIZE_4K ||
+        plan.page_size != PAGE_MAPPING_SIZE_4K) return 0;
+
+    if (!page_mapping_preflight(0x00800000ull, 0x04000000ull,
+                                PAGE_MAPPING_SIZE_2M, PAGE_MAPPING_SIZE_2M,
+                                PAGE_ENTRY_PRESENT | PAGE_ENTRY_USER | PAGE_ENTRY_LARGE,
+                                &plan) ||
+        plan.flags != (PAGE_ENTRY_PRESENT | PAGE_ENTRY_USER | PAGE_ENTRY_LARGE))
+        return 0;
+
+    plan = sentinel;
+    if (page_mapping_preflight(0x0000800000000000ull, 0x02000000ull,
+                               PAGE_MAPPING_SIZE_4K, PAGE_MAPPING_SIZE_4K,
+                               PAGE_ENTRY_PRESENT, &plan) ||
+        plan.virtual_address != sentinel.virtual_address ||
+        plan.physical_address != sentinel.physical_address) return 0;
+    if (page_mapping_preflight(0x00007ffffffffff000ull, 0x02000000ull,
+                               PAGE_SIZE * 2ull, PAGE_MAPPING_SIZE_4K,
+                               PAGE_ENTRY_PRESENT, &plan)) return 0;
+    if (page_mapping_preflight(0x00400001ull, 0x02000000ull,
+                               PAGE_MAPPING_SIZE_4K, PAGE_MAPPING_SIZE_4K,
+                               PAGE_ENTRY_PRESENT, &plan)) return 0;
+    if (page_mapping_preflight(0x00400000ull, 0x02000001ull,
+                               PAGE_MAPPING_SIZE_4K, PAGE_MAPPING_SIZE_4K,
+                               PAGE_ENTRY_PRESENT, &plan)) return 0;
+    if (page_mapping_preflight(0x00400000ull, 0x02000000ull, 0u,
+                               PAGE_MAPPING_SIZE_4K, PAGE_ENTRY_PRESENT, &plan)) return 0;
+    if (page_mapping_preflight(0x00400000ull, 0x02000000ull, 4097u,
+                               PAGE_MAPPING_SIZE_4K, PAGE_ENTRY_PRESENT, &plan)) return 0;
+    if (page_mapping_preflight(0x00400000ull, PHYSICAL_LIMIT - PAGE_SIZE,
+                               PAGE_SIZE * 2ull, PAGE_MAPPING_SIZE_4K,
+                               PAGE_ENTRY_PRESENT, &plan)) return 0;
+    if (page_mapping_preflight(0x00400000ull, 0x02000000ull,
+                               PAGE_MAPPING_SIZE_4K, 0x1000ull,
+                               PAGE_ENTRY_PRESENT | (1ull << 63u), &plan)) return 0;
+    if (page_mapping_preflight(0x00400000ull, 0x02000000ull,
+                               PAGE_MAPPING_SIZE_4K, PAGE_MAPPING_SIZE_4K,
+                               PAGE_ENTRY_PRESENT | PAGE_ENTRY_LARGE, &plan)) return 0;
+    if (page_mapping_preflight(0x00400000ull, 0x02000000ull,
+                               PAGE_MAPPING_SIZE_2M, PAGE_MAPPING_SIZE_2M,
+                               PAGE_ENTRY_PRESENT, &plan)) return 0;
+    return 1;
+}
+
 /*
  * Translate through the bootstrap's identity-mapped page-table pages.
  * Returns 1 for mapped, 0 for not-present, and -1 for invalid metadata.
@@ -1351,6 +1463,12 @@ void kernel_main(uint32_t multiboot_information_address)
         qemu_debug_exit(0x11u);
     }
     serial_write_string("MSM_OS_X86_64_VMM_ADDRESS_OK\n");
+
+    if (!page_mapping_preflight_validation_test()) {
+        serial_write_string("MSM_OS_X86_64_VMM_PREFLIGHT_FAIL\n");
+        qemu_debug_exit(0x11u);
+    }
+    serial_write_string("MSM_OS_X86_64_VMM_PREFLIGHT_OK\n");
 
     if (!page_table_leaf_entry_validation_test()) {
         serial_write_string("MSM_OS_X86_64_VMM_ENTRY_FAIL\n");
