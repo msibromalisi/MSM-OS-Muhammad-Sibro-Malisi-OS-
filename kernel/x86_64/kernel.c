@@ -1629,6 +1629,11 @@ void kernel_main(uint32_t multiboot_information_address)
         qemu_debug_exit(0x11u);
     }
     serial_write_string("MSM_OS_X86_64_PAGE_TABLE_ALLOC_OK\n");
+    if (!page_table_transaction_validation_test()) {
+        serial_write_string("MSM_OS_X86_64_VMM_TXN_JOURNAL_FAIL\\n");
+        qemu_debug_exit(0x11u);
+    }
+    serial_write_string("MSM_OS_X86_64_VMM_TXN_JOURNAL_OK\\n");
 
     if (!page_table_detached_4k_translation_validation_test()) {
         serial_write_string("MSM_OS_X86_64_VMM_DETACHED_4K_FAIL\n");
