@@ -1462,6 +1462,12 @@ void kernel_main(uint32_t multiboot_information_address)
     }
     serial_write_string("MSM_OS_X86_64_VMM_ADDRESS_OK\n");
 
+    if (!page_mapping_preflight_validation_test()) {
+        serial_write_string("MSM_OS_X86_64_VMM_PREFLIGHT_FAIL\\n");
+        qemu_debug_exit(0x11u);
+    }
+    serial_write_string("MSM_OS_X86_64_VMM_PREFLIGHT_OK\\n");
+
     if (!page_table_leaf_entry_validation_test()) {
         serial_write_string("MSM_OS_X86_64_VMM_ENTRY_FAIL\n");
         qemu_debug_exit(0x11u);
