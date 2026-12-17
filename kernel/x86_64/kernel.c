@@ -881,6 +881,12 @@ static int physical_memory_accounting_valid(void)
     uint32_t free_pages = 0u;
 
     for (uint32_t page = 0u; page < PHYSICAL_PAGE_COUNT; ++page) {
+        const uint16_t mapping_references = physical_page_mapping_references[page];
+        if (mapping_references != 0u &&
+            (!page_is_allocated(page) || !page_is_owned(page) ||
+             page_table_page_is_registered(page))) {
+            return 0;
+        }
         if (!page_is_allocated(page)) {
             if (page < (uint32_t)(FIRST_ALLOCATABLE_ADDRESS >> PAGE_SHIFT)) {
                 return 0;
@@ -1312,8 +1318,12 @@ static int page_table_transaction_rollback(struct page_table_transaction *txn)
            !page_table_page_is_registered((uint32_t)(leaf.table_physical>>PAGE_SHIFT))||
            leaf.frame_physical<FIRST_ALLOCATABLE_ADDRESS||leaf.frame_physical>=PHYSICAL_LIMIT||
            (leaf.frame_physical&((uint64_t)PAGE_SIZE-1u))!=0u||
-           leaf.expected_entry!=(leaf.frame_physical|((uint64_t)leaf.expected_entry&~PAGE_ENTRY_ADDRESS_MASK))||
-           physical_page_mapping_references[(uint32_t)(leaf.frame_physical>>PAGE_SHIFT)]==0u)return 0;
+           leaf.expected_entry!=(leaf.frame_physical|((uint64_t)leaf.expected_entry&~PAGE_ENTRY_ADDRESS_MASK)))return 0;
+        /* Count aliases already present in this journal before any mutation. */
+        uint32_t earlier_frame_references=0u;
+        for(uint32_t j=0u;j<i;++j)
+            if(txn->leaves[j].frame_physical==leaf.frame_physical)++earlier_frame_references;
+        if((uint32_t)physical_page_mapping_references[(uint32_t)(leaf.frame_physical>>PAGE_SHIFT)]<=earlier_frame_references)return 0;
         volatile uint64_t *table=(volatile uint64_t *)(uintptr_t)leaf.table_physical;
         if(leaf.expected_entry==0u||table[leaf.slot]!=leaf.expected_entry)return 0;
         for(uint32_t j=0u;j<i;++j)if(txn->leaves[j].table_physical==leaf.table_physical&&txn->leaves[j].slot==leaf.slot)return 0;
@@ -1352,9 +1362,9 @@ static int page_table_transaction_rollback(struct page_table_transaction *txn)
         const uint32_t i=txn->leaf_count-1u;const struct page_table_transaction_leaf leaf=txn->leaves[i];
         volatile uint64_t *table=(volatile uint64_t *)(uintptr_t)leaf.table_physical;
         if(table[leaf.slot]!=leaf.expected_entry)return 0;
-        table[leaf.slot]=0u;
         const uint32_t frame_page=(uint32_t)(leaf.frame_physical>>PAGE_SHIFT);
         if(physical_page_mapping_references[frame_page]==0u)return 0;
+        table[leaf.slot]=0u;
         --physical_page_mapping_references[frame_page];
         txn->leaves[i].table_physical=0u;txn->leaves[i].expected_entry=0u;
         txn->leaves[i].frame_physical=0u;txn->leaves[i].slot=0u;txn->leaf_count=i;
