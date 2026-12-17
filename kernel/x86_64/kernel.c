@@ -1275,6 +1275,8 @@ static int page_table_transaction_unmap_leaf(struct page_table_transaction *txn,
            ((uint64_t)leaf.expected_entry&~PAGE_ENTRY_ADDRESS_MASK))) return 0;
 
     const uint32_t frame_page=(uint32_t)(leaf.frame_physical>>PAGE_SHIFT);
+    if(!page_is_owned(frame_page) || !page_is_allocated(frame_page) ||
+       page_table_page_is_registered(frame_page)) return 0;
     uint32_t journal_references=0u;
     for(uint32_t i=0u;i<txn->leaf_count;++i)
         if(txn->leaves[i].frame_physical==leaf.frame_physical)
@@ -1525,6 +1527,12 @@ static int page_table_transaction_validation_test(void)
        ((volatile uint64_t *)(uintptr_t)unmap_pt)[32]==0u||
        physical_page_mapping_references[(uint32_t)(unmap_data>>PAGE_SHIFT)]!=1u||
        physical_page_free(unmap_data))return 0;
+    physical_page_mapping_references[(uint32_t)(unmap_data>>PAGE_SHIFT)]=1u;
+    if(page_table_transaction_unmap_leaf(&txn,unmap_pt,31u)||
+       txn.leaf_count!=2u||
+       ((volatile uint64_t *)(uintptr_t)unmap_pt)[31]==0u||
+       ((volatile uint64_t *)(uintptr_t)unmap_pt)[32]==0u)return 0;
+    physical_page_mapping_references[(uint32_t)(unmap_data>>PAGE_SHIFT)]=2u;
     const uint64_t unmap_saved=((volatile uint64_t *)(uintptr_t)unmap_pt)[32];
     ((volatile uint64_t *)(uintptr_t)unmap_pt)[32]=unmap_saved|PAGE_ENTRY_ACCESSED;
     if(page_table_transaction_unmap_leaf(&txn,unmap_pt,32u)||
