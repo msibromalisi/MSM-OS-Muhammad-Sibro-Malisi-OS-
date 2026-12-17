@@ -1199,6 +1199,29 @@ static int page_table_transaction_rollback(struct page_table_transaction *txn)
 {
     if(txn==(struct page_table_transaction *)0 || txn->allocation_count>txn->allocation_capacity || txn->allocation_capacity>PAGE_TABLE_TXN_MAX_ALLOCATIONS ||
        txn->link_count>txn->link_capacity || txn->link_capacity>PAGE_TABLE_TXN_MAX_LINKS || txn->leaf_count>txn->leaf_capacity || txn->leaf_capacity>PAGE_TABLE_TXN_MAX_LEAVES)return 0;
+    /* Validate the complete journal before the first destructive rollback step. */
+    for(uint32_t i=0u;i<txn->allocation_count;++i){
+        const uint64_t physical=txn->allocations[i];
+        if(physical==0u || (physical & ((uint64_t)PAGE_SIZE-1u))!=0u || physical<FIRST_ALLOCATABLE_ADDRESS ||
+           physical>=PHYSICAL_LIMIT || !page_table_page_is_registered((uint32_t)(physical>>PAGE_SHIFT)))return 0;
+        for(uint32_t j=0u;j<i;++j)if(txn->allocations[j]==physical)return 0;
+    }
+    for(uint32_t i=0u;i<txn->link_count;++i){
+        const struct page_table_transaction_link link=txn->links[i];
+        if(link.slot>=512u || link.parent_physical==link.child_physical ||
+           !page_table_transaction_contains_allocation(txn,link.parent_physical) ||
+           !page_table_transaction_contains_allocation(txn,link.child_physical))return 0;
+    }
+    for(uint32_t i=0u;i<txn->leaf_count;++i){
+        const struct page_table_transaction_leaf leaf=txn->leaves[i];
+        if(leaf.slot>=512u || !page_table_transaction_contains_allocation(txn,leaf.table_physical) ||
+           !page_table_page_is_registered((uint32_t)(leaf.table_physical>>PAGE_SHIFT)))return 0;
+        volatile uint64_t *table=(volatile uint64_t *)(uintptr_t)leaf.table_physical;
+        if(leaf.expected_entry==0u || table[leaf.slot]!=leaf.expected_entry)return 0;
+        for(uint32_t j=0u;j<i;++j)
+            if(txn->leaves[j].table_physical==leaf.table_physical && txn->leaves[j].slot==leaf.slot)return 0;
+    }
+
     while(txn->leaf_count!=0u){
         const uint32_t i=txn->leaf_count-1u;const struct page_table_transaction_leaf leaf=txn->leaves[i];
         if(!page_table_transaction_contains_allocation(txn,leaf.table_physical) || leaf.slot>=512u)return 0;
@@ -1242,6 +1265,11 @@ static int page_table_transaction_validation_test(void)
        !page_table_transaction_link_child(&txn,pml4,2u,pt,PAGE_ENTRY_PRESENT|PAGE_ENTRY_WRITABLE)||
        !page_table_transaction_map_leaf(&txn,pt,17u,data,PAGE_ENTRY_PRESENT|PAGE_ENTRY_WRITABLE)||
        ((volatile uint64_t *)(uintptr_t)pt)[17]==0u)return 0;
+    const uint64_t saved_leaf=((volatile uint64_t *)(uintptr_t)pt)[17];
+    ((volatile uint64_t *)(uintptr_t)pt)[17]=saved_leaf|PAGE_ENTRY_ACCESSED;
+    if(page_table_transaction_rollback(&txn)||txn.leaf_count!=1u||txn.link_count!=1u||txn.allocation_count!=2u||
+       ((volatile uint64_t *)(uintptr_t)pt)[17]!=(saved_leaf|PAGE_ENTRY_ACCESSED))return 0;
+    ((volatile uint64_t *)(uintptr_t)pt)[17]=saved_leaf;
     if(!page_table_transaction_rollback(&txn)||
        !physical_page_free(data)||physical_pages_allocated!=before||!physical_memory_accounting_valid())return 0;
     /* Invalid frame/flags/slot and occupied slot must leave journal unchanged. */
