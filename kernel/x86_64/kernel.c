@@ -1205,6 +1205,8 @@ static int page_table_transaction_map_leaf(struct page_table_transaction *txn,ui
     if(frame_physical<FIRST_ALLOCATABLE_ADDRESS || frame_physical>=PHYSICAL_LIMIT ||
        (frame_physical&((uint64_t)PAGE_SIZE-1u))!=0u) return 0;
     const uint32_t frame_page=(uint32_t)(frame_physical>>PAGE_SHIFT);
+    /* Data leaves must not alias frames reserved for page-table structures. */
+    if(page_table_page_is_registered(frame_page)) return 0;
     /* Never create a leaf that points at a reserved, free, or unowned frame. */
     if(!page_is_owned(frame_page) || !page_is_allocated(frame_page)) return 0;
     if(!page_table_leaf_entry_build(frame_physical,flags,&entry)) return 0;
@@ -1397,6 +1399,7 @@ static int page_table_transaction_validation_test(void)
        page_table_transaction_map_leaf(&txn,only,512u,FIRST_ALLOCATABLE_ADDRESS,PAGE_ENTRY_PRESENT)||
        page_table_transaction_map_leaf(&txn,only,1u,PHYSICAL_LIMIT,PAGE_ENTRY_PRESENT)||
        page_table_transaction_map_leaf(&txn,only,1u,FIRST_ALLOCATABLE_ADDRESS,PAGE_ENTRY_PRESENT)||
+       page_table_transaction_map_leaf(&txn,only,1u,only,PAGE_ENTRY_PRESENT)||
        page_table_transaction_map_leaf(&txn,only,1u,released_frame,PAGE_ENTRY_PRESENT)||
        page_table_transaction_map_leaf(&txn,only,1u,FIRST_ALLOCATABLE_ADDRESS,PAGE_ENTRY_WRITABLE)||
        txn.leaf_count!=0u||!page_table_transaction_rollback(&txn)||physical_pages_allocated!=before||!physical_memory_accounting_valid())return 0;
