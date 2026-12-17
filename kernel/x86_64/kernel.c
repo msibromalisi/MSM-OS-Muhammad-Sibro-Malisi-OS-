@@ -1431,6 +1431,13 @@ static int page_table_transaction_validation_test(void)
        physical_page_mapping_references[(uint32_t)(data>>PAGE_SHIFT)]!=2u||
        ((volatile uint64_t *)(uintptr_t)pt)[17]!=(saved_leaf|PAGE_ENTRY_ACCESSED))return 0;
     ((volatile uint64_t *)(uintptr_t)pt)[17]=saved_leaf;
+    /* An under-counted alias journal must fail before clearing either leaf. */
+    physical_page_mapping_references[(uint32_t)(data>>PAGE_SHIFT)]=1u;
+    if(page_table_transaction_rollback(&txn)||txn.leaf_count!=2u||
+       ((volatile uint64_t *)(uintptr_t)pt)[17]!=saved_leaf||
+       ((volatile uint64_t *)(uintptr_t)pt)[18]!=saved_leaf||
+       physical_page_mapping_references[(uint32_t)(data>>PAGE_SHIFT)]!=1u)return 0;
+    physical_page_mapping_references[(uint32_t)(data>>PAGE_SHIFT)]=2u;
     if(!page_table_transaction_rollback(&txn)||
        physical_page_mapping_references[(uint32_t)(data>>PAGE_SHIFT)]!=0u||
        !physical_page_free(data)||physical_pages_allocated!=before||!physical_memory_accounting_valid())return 0;
