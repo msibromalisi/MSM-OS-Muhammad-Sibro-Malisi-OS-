@@ -1128,6 +1128,105 @@ static int page_table_detached_unlink_child(uint64_t parent_physical,
     return 1;
 }
 
+
+/*
+ * Bounded allocation journal for detached page-table preparation.
+ * This first version records table allocations only; it deliberately does
+ * not attach anything to an active root or perform CR3/TLB operations.
+ */
+#define PAGE_TABLE_TXN_MAX_ALLOCATIONS 4u
+
+struct page_table_transaction {
+    uint32_t allocation_count;
+    uint32_t allocation_capacity;
+    uint64_t allocations[PAGE_TABLE_TXN_MAX_ALLOCATIONS];
+};
+
+static void page_table_transaction_initialize(struct page_table_transaction *txn,
+                                               uint32_t capacity)
+{
+    if (txn == (struct page_table_transaction *)0) return;
+    txn->allocation_count = 0u;
+    txn->allocation_capacity = capacity <= PAGE_TABLE_TXN_MAX_ALLOCATIONS ?
+                               capacity : PAGE_TABLE_TXN_MAX_ALLOCATIONS;
+    for (uint32_t i = 0u; i < PAGE_TABLE_TXN_MAX_ALLOCATIONS; ++i)
+        txn->allocations[i] = 0u;
+}
+
+static uint64_t page_table_transaction_allocate(struct page_table_transaction *txn)
+{
+    if (txn == (struct page_table_transaction *)0 ||
+        txn->allocation_count >= txn->allocation_capacity ||
+        txn->allocation_count >= PAGE_TABLE_TXN_MAX_ALLOCATIONS) return 0u;
+
+    const uint64_t physical = page_table_page_allocate();
+    if (physical == 0u) return 0u;
+    txn->allocations[txn->allocation_count] = physical;
+    ++txn->allocation_count;
+    return physical;
+}
+
+/*
+ * Roll back in reverse allocation order. This is intentionally valid only
+ * while journal-owned tables remain detached, empty, and unreferenced.
+ */
+static int page_table_transaction_rollback(struct page_table_transaction *txn)
+{
+    if (txn == (struct page_table_transaction *)0 ||
+        txn->allocation_count > txn->allocation_capacity ||
+        txn->allocation_capacity > PAGE_TABLE_TXN_MAX_ALLOCATIONS) return 0;
+
+    while (txn->allocation_count != 0u) {
+        const uint32_t index = txn->allocation_count - 1u;
+        const uint64_t physical = txn->allocations[index];
+        if (physical == 0u || !page_table_page_release(physical)) return 0;
+        txn->allocations[index] = 0u;
+        txn->allocation_count = index;
+    }
+    return 1;
+}
+
+static int page_table_transaction_validation_test(void)
+{
+    const uint32_t allocated_before = physical_pages_allocated;
+    struct page_table_transaction txn;
+    page_table_transaction_initialize(&txn, 3u);
+
+    const uint64_t first = page_table_transaction_allocate(&txn);
+    const uint64_t second = page_table_transaction_allocate(&txn);
+    const uint64_t third = page_table_transaction_allocate(&txn);
+    if (first == 0u || second == 0u || third == 0u ||
+        first == second || first == third || second == third ||
+        txn.allocation_count != 3u ||
+        physical_pages_allocated != allocated_before + 3u) return 0;
+
+    /* Capacity exhaustion must not allocate a fourth page or alter the journal. */
+    if (page_table_transaction_allocate(&txn) != 0u ||
+        txn.allocation_count != 3u ||
+        physical_pages_allocated != allocated_before + 3u) return 0;
+
+    if (!page_table_transaction_rollback(&txn) ||
+        txn.allocation_count != 0u ||
+        txn.allocations[0] != 0u || txn.allocations[1] != 0u ||
+        txn.allocations[2] != 0u ||
+        physical_pages_allocated != allocated_before ||
+        !physical_memory_accounting_valid()) return 0;
+
+    /* A zero-capacity journal rejects allocation without changing PMM. */
+    page_table_transaction_initialize(&txn, 0u);
+    if (page_table_transaction_allocate(&txn) != 0u ||
+        txn.allocation_count != 0u ||
+        physical_pages_allocated != allocated_before) return 0;
+
+    /* Capacity is clamped to the compile-time journal bound. */
+    page_table_transaction_initialize(&txn, PAGE_TABLE_TXN_MAX_ALLOCATIONS + 1u);
+    if (txn.allocation_capacity != PAGE_TABLE_TXN_MAX_ALLOCATIONS ||
+        !page_table_transaction_rollback(&txn)) return 0;
+
+    return physical_pages_allocated == allocated_before &&
+           physical_memory_accounting_valid();
+}
+
 static int page_table_page_allocator_validation_test(void)
 {
     const uint32_t allocated_before = physical_pages_allocated;
