@@ -146,3 +146,9 @@ Urutan gerbang yang disarankan:
 ## Implementasi referensi frame data — detached 4 KiB
 
 Tahap eksperimental kini mencatat jumlah referensi untuk frame PMM yang dipasang oleh `page_table_transaction_map_leaf`. Setiap record leaf menyimpan alamat frame fisik; alias didukung dengan penghitung `uint16_t` per frame. Penghitung penuh menyebabkan mapping ditolak sebelum mutasi. Generic PMM free menolak frame yang masih memiliki referensi leaf. Rollback memvalidasi penghitung dan entry yang tepat sebelum menghapus leaf serta menurunkan penghitung. Ini hanya mencakup leaf 4 KiB yang dibangun melalui API transaksi; bukan registry global untuk mapping lama, huge-page, atau pemetaan aktif. Belum ada unmap/commit permanen, dan pemanggil tetap memiliki lifecycle frame data.
+
+## Unmap leaf pada transaksi detached
+
+API eksperimental `page_table_transaction_unmap_leaf` hanya boleh menghapus leaf 4 KiB yang masih tercatat pada journal transaksi yang sama dan berada di page-table milik transaksi. API memvalidasi slot, entry yang diharapkan, ownership/alokasi frame data, status bukan page-table, serta kecukupan penghitung referensi terhadap seluruh alias frame di journal sebelum mutasi. Setelah berhasil, entry dikosongkan, referensi diturunkan satu, dan record leaf dihapus dari journal. Penghapusan ini bersifat final untuk leaf tersebut: rollback berikutnya tidak membuatnya kembali, tetapi tetap melepaskan struktur page-table transaksi yang tersisa. Frame data tidak dibebaskan otomatis; pemanggil dapat melepasnya setelah seluruh referensi yang dikelola API menjadi nol.
+
+Cakupan tetap terbatas pada tabel detached dan eksekusi single-threaded. API ini bukan unmap untuk root aktif, tidak melakukan TLB invalidation/shootdown, dan tidak mendukung mapping yang dibuat di luar transaksi. Belum ada commit/transfer ownership transaksi.

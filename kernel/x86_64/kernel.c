@@ -1241,6 +1241,67 @@ static int page_table_transaction_map_leaf(struct page_table_transaction *txn,ui
 }
 
 /*
+ * Remove one 4 KiB leaf created by this detached transaction. This is a
+ * permanent removal from the transaction journal: a later rollback will
+ * not recreate it. The table itself remains transaction-owned.
+ */
+static int page_table_transaction_unmap_leaf(struct page_table_transaction *txn,
+                                             uint64_t table_physical,
+                                             uint32_t slot)
+{
+    if(txn==(struct page_table_transaction *)0 ||
+       txn->leaf_count>txn->leaf_capacity ||
+       txn->leaf_capacity>PAGE_TABLE_TXN_MAX_LEAVES ||
+       slot>=512u ||
+       !page_table_transaction_contains_allocation(txn,table_physical) ||
+       !page_table_page_is_registered((uint32_t)(table_physical>>PAGE_SHIFT))) return 0;
+
+    uint32_t journal_index=txn->leaf_count;
+    for(uint32_t i=0u;i<txn->leaf_count;++i) {
+        if(txn->leaves[i].table_physical==table_physical &&
+           txn->leaves[i].slot==slot) {
+            journal_index=i;
+            break;
+        }
+    }
+    if(journal_index==txn->leaf_count) return 0;
+
+    const struct page_table_transaction_leaf leaf=txn->leaves[journal_index];
+    if(leaf.frame_physical<FIRST_ALLOCATABLE_ADDRESS ||
+       leaf.frame_physical>=PHYSICAL_LIMIT ||
+       (leaf.frame_physical&((uint64_t)PAGE_SIZE-1u))!=0u ||
+       leaf.expected_entry==0u ||
+       leaf.expected_entry!=(leaf.frame_physical|
+           ((uint64_t)leaf.expected_entry&~PAGE_ENTRY_ADDRESS_MASK))) return 0;
+
+    const uint32_t frame_page=(uint32_t)(leaf.frame_physical>>PAGE_SHIFT);
+    if(!page_is_owned(frame_page) || !page_is_allocated(frame_page) ||
+       page_table_page_is_registered(frame_page)) return 0;
+    uint32_t journal_references=0u;
+    for(uint32_t i=0u;i<txn->leaf_count;++i)
+        if(txn->leaves[i].frame_physical==leaf.frame_physical)
+            ++journal_references;
+    if((uint32_t)physical_page_mapping_references[frame_page]<journal_references)
+        return 0;
+
+    volatile uint64_t *table=(volatile uint64_t *)(uintptr_t)table_physical;
+    if(table[slot]!=leaf.expected_entry ||
+       physical_page_mapping_references[frame_page]==0u) return 0;
+
+    /* All validation is complete; now mutate the detached leaf and journal. */
+    table[slot]=0u;
+    --physical_page_mapping_references[frame_page];
+    for(uint32_t i=journal_index+1u;i<txn->leaf_count;++i)
+        txn->leaves[i-1u]=txn->leaves[i];
+    --txn->leaf_count;
+    txn->leaves[txn->leaf_count].table_physical=0u;
+    txn->leaves[txn->leaf_count].expected_entry=0u;
+    txn->leaves[txn->leaf_count].frame_physical=0u;
+    txn->leaves[txn->leaf_count].slot=0u;
+    return 1;
+}
+
+/*
  * Split a 2 MiB PDE only inside a transaction-owned detached PD.
  * PAT-large is rejected until PAT semantics are explicitly supported.
  */
@@ -1452,6 +1513,41 @@ static int page_table_transaction_validation_test(void)
        page_table_transaction_map_leaf(&txn,only,1u,released_frame,PAGE_ENTRY_PRESENT)||
        page_table_transaction_map_leaf(&txn,only,1u,FIRST_ALLOCATABLE_ADDRESS,PAGE_ENTRY_WRITABLE)||
        txn.leaf_count!=0u||!page_table_transaction_rollback(&txn)||physical_pages_allocated!=before||!physical_memory_accounting_valid())return 0;
+    /* Detached unmap removes one journaled alias without freeing its frame. */
+    page_table_transaction_initialize(&txn,2u);
+    const uint64_t unmap_pt=page_table_transaction_allocate(&txn);
+    const uint64_t unmap_data=physical_page_allocate();
+    if(unmap_pt==0u||unmap_data==0u||
+       !page_table_transaction_map_leaf(&txn,unmap_pt,31u,unmap_data,PAGE_ENTRY_PRESENT|PAGE_ENTRY_WRITABLE)||
+       !page_table_transaction_map_leaf(&txn,unmap_pt,32u,unmap_data,PAGE_ENTRY_PRESENT|PAGE_ENTRY_WRITABLE)||
+       physical_page_mapping_references[(uint32_t)(unmap_data>>PAGE_SHIFT)]!=2u||
+       !page_table_transaction_unmap_leaf(&txn,unmap_pt,31u)||
+       txn.leaf_count!=1u||
+       ((volatile uint64_t *)(uintptr_t)unmap_pt)[31]!=0u||
+       ((volatile uint64_t *)(uintptr_t)unmap_pt)[32]==0u||
+       physical_page_mapping_references[(uint32_t)(unmap_data>>PAGE_SHIFT)]!=1u||
+       physical_page_free(unmap_data))return 0;
+    physical_page_mapping_references[(uint32_t)(unmap_data>>PAGE_SHIFT)]=1u;
+    if(page_table_transaction_unmap_leaf(&txn,unmap_pt,31u)||
+       txn.leaf_count!=2u||
+       ((volatile uint64_t *)(uintptr_t)unmap_pt)[31]==0u||
+       ((volatile uint64_t *)(uintptr_t)unmap_pt)[32]==0u)return 0;
+    physical_page_mapping_references[(uint32_t)(unmap_data>>PAGE_SHIFT)]=2u;
+    const uint64_t unmap_saved=((volatile uint64_t *)(uintptr_t)unmap_pt)[32];
+    ((volatile uint64_t *)(uintptr_t)unmap_pt)[32]=unmap_saved|PAGE_ENTRY_ACCESSED;
+    if(page_table_transaction_unmap_leaf(&txn,unmap_pt,32u)||
+       txn.leaf_count!=1u||
+       physical_page_mapping_references[(uint32_t)(unmap_data>>PAGE_SHIFT)]!=1u||
+       ((volatile uint64_t *)(uintptr_t)unmap_pt)[32]!=(unmap_saved|PAGE_ENTRY_ACCESSED))return 0;
+    ((volatile uint64_t *)(uintptr_t)unmap_pt)[32]=unmap_saved;
+    if(!page_table_transaction_unmap_leaf(&txn,unmap_pt,32u)||
+       txn.leaf_count!=0u||
+       physical_page_mapping_references[(uint32_t)(unmap_data>>PAGE_SHIFT)]!=0u||
+       ((volatile uint64_t *)(uintptr_t)unmap_pt)[32]!=0u||
+       !page_table_transaction_rollback(&txn)||
+       !physical_page_free(unmap_data)||
+       physical_pages_allocated!=before||
+       !physical_memory_accounting_valid())return 0;
     /* Split a mapped detached 2 MiB leaf and verify translation remains identical. */
     page_table_transaction_initialize(&txn,4u);
     const uint64_t split_root=page_table_transaction_allocate(&txn);
