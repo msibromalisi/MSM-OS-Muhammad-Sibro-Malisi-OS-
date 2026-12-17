@@ -1385,6 +1385,7 @@ static int page_table_transaction_validation_test(void)
        page_table_transaction_map_leaf(&txn,only,1u,PHYSICAL_LIMIT,PAGE_ENTRY_PRESENT)||
        page_table_transaction_map_leaf(&txn,only,1u,FIRST_ALLOCATABLE_ADDRESS,PAGE_ENTRY_WRITABLE)||
        txn.leaf_count!=0u||!page_table_transaction_rollback(&txn)||physical_pages_allocated!=before||!physical_memory_accounting_valid())return 0;
+    serial_write_string("MSM_OS_VMM_SPLIT_TEST_BEGIN\n");
     /* Split a detached 2 MiB leaf into 512 exact 4 KiB entries, then rollback. */
     page_table_transaction_initialize(&txn,2u);
     const uint64_t split_pd=page_table_transaction_allocate(&txn);
@@ -1393,6 +1394,7 @@ static int page_table_transaction_validation_test(void)
     const uint64_t original_large=0x02000000ull|PAGE_ENTRY_PRESENT|PAGE_ENTRY_WRITABLE|PAGE_ENTRY_USER|PAGE_ENTRY_LARGE;
     split_entries[23]=original_large;
     if(!page_table_transaction_split_2m(&txn,split_pd,23u)||txn.split_count!=1u||txn.link_count!=1u||txn.allocation_count!=2u)return 0;
+    serial_write_string("MSM_OS_VMM_SPLIT_CREATED\n");
     const uint64_t split_pt=txn.splits[0].child_physical;
     volatile uint64_t *split_table=(volatile uint64_t *)(uintptr_t)split_pt;
     for(uint32_t i=0u;i<512u;++i){
@@ -1400,12 +1402,15 @@ static int page_table_transaction_validation_test(void)
             PAGE_ENTRY_PRESENT|PAGE_ENTRY_WRITABLE|PAGE_ENTRY_USER;
         if(split_table[i]!=expected)return 0;
     }
+    serial_write_string("MSM_OS_VMM_SPLIT_ENTRIES_OK\n");
     const uint64_t saved_split_leaf=split_table[257];
     split_table[257]=saved_split_leaf|PAGE_ENTRY_ACCESSED;
     if(page_table_transaction_rollback(&txn)||txn.split_count!=1u||txn.link_count!=1u||txn.allocation_count!=2u||
        split_table[257]!=(saved_split_leaf|PAGE_ENTRY_ACCESSED))return 0;
+    serial_write_string("MSM_OS_VMM_SPLIT_FAIL_CLOSED_OK\n");
     split_table[257]=saved_split_leaf;
     if(!page_table_transaction_rollback(&txn)||physical_pages_allocated!=before||!physical_memory_accounting_valid())return 0;
+    serial_write_string("MSM_OS_VMM_SPLIT_ROLLBACK_OK\n");
     /* PAT and reserved low bits are rejected without allocation or mutation. */
     page_table_transaction_initialize(&txn,2u);
     const uint64_t reject_pd=page_table_transaction_allocate(&txn);
@@ -1415,6 +1420,7 @@ static int page_table_transaction_validation_test(void)
     if(page_table_transaction_split_2m(&txn,reject_pd,7u)||txn.allocation_count!=1u||reject_entries[7]!=(original_large|PAGE_ENTRY_PAT_LARGE))return 0;
     reject_entries[7]=original_large|0x2000ull;
     if(page_table_transaction_split_2m(&txn,reject_pd,7u)||txn.allocation_count!=1u||reject_entries[7]!=(original_large|0x2000ull))return 0;
+    serial_write_string("MSM_OS_VMM_SPLIT_REJECTION_OK\n");
     reject_entries[7]=0u;
     if(!page_table_transaction_rollback(&txn)||physical_pages_allocated!=before||!physical_memory_accounting_valid())return 0;
     return 1;
