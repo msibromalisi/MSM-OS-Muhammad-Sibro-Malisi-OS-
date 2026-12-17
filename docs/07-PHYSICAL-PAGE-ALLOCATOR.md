@@ -58,3 +58,7 @@ API PMM generik menolak frame yang tercatat pada registry page-table. Jalur khus
 ## Perlindungan frame yang masih dipetakan
 
 PMM generik menolak pelepasan frame ketika penghitung referensi leaf detached 4 KiB bukan nol. Referensi dibuat dan dilepas oleh API transaksi page-table; pelepasan hanya terjadi setelah rollback memvalidasi dan menghapus leaf yang dicatat. Cakupan ini belum mencakup semua kemungkinan mapping atau root aktif.
+
+## Invarian penghitung referensi mapping
+
+Validasi accounting PMM menolak frame dengan referensi mapping nonzero apabila frame tidak sedang allocated, tidak dimiliki allocator, atau terdaftar sebagai page-table. Sebelum rollback mengubah entry apa pun, journal juga menghitung multiplicity alias per frame dan memastikan penghitung global cukup untuk seluruh leaf dalam transaksi. Ini mencegah rollback parsial ketika metadata referensi lebih kecil daripada jumlah alias yang hendak dilepas. Pemeriksaan ini tetap merupakan invariant lokal terhadap referensi yang dikelola API detached 4 KiB, bukan audit seluruh page-table root atau mapping aktif.
