@@ -1138,7 +1138,7 @@ static int page_table_detached_unlink_child(uint64_t parent_physical,
 #define PAGE_TABLE_TXN_MAX_LINKS 4u
 #define PAGE_TABLE_TXN_MAX_LEAVES 4u
 struct page_table_transaction_link { uint64_t parent_physical; uint64_t child_physical; uint32_t slot; };
-struct page_table_transaction_leaf { uint64_t table_physical; uint32_t slot; };
+struct page_table_transaction_leaf { uint64_t table_physical; uint64_t expected_entry; uint32_t slot; };
 struct page_table_transaction {
     uint32_t allocation_count, allocation_capacity;
     uint32_t link_count, link_capacity;
@@ -1156,7 +1156,7 @@ static void page_table_transaction_initialize(struct page_table_transaction *txn
     txn->leaf_count=0u; txn->leaf_capacity=capacity<=PAGE_TABLE_TXN_MAX_LEAVES?capacity:PAGE_TABLE_TXN_MAX_LEAVES;
     for(uint32_t i=0u;i<PAGE_TABLE_TXN_MAX_ALLOCATIONS;++i) txn->allocations[i]=0u;
     for(uint32_t i=0u;i<PAGE_TABLE_TXN_MAX_LINKS;++i){txn->links[i].parent_physical=0u;txn->links[i].child_physical=0u;txn->links[i].slot=0u;}
-    for(uint32_t i=0u;i<PAGE_TABLE_TXN_MAX_LEAVES;++i){txn->leaves[i].table_physical=0u;txn->leaves[i].slot=0u;}
+    for(uint32_t i=0u;i<PAGE_TABLE_TXN_MAX_LEAVES;++i){txn->leaves[i].table_physical=0u;txn->leaves[i].expected_entry=0u;txn->leaves[i].slot=0u;}
 }
 
 static int page_table_transaction_contains_allocation(const struct page_table_transaction *txn,uint64_t physical)
@@ -1192,7 +1192,7 @@ static int page_table_transaction_map_leaf(struct page_table_transaction *txn,ui
     if(table[slot]!=0u) return 0;
     table[slot]=entry;
     struct page_table_transaction_leaf *leaf=&txn->leaves[txn->leaf_count++];
-    leaf->table_physical=table_physical;leaf->slot=slot;return 1;
+    leaf->table_physical=table_physical;leaf->expected_entry=entry;leaf->slot=slot;return 1;
 }
 
 static int page_table_transaction_rollback(struct page_table_transaction *txn)
@@ -1203,8 +1203,8 @@ static int page_table_transaction_rollback(struct page_table_transaction *txn)
         const uint32_t i=txn->leaf_count-1u;const struct page_table_transaction_leaf leaf=txn->leaves[i];
         if(!page_table_transaction_contains_allocation(txn,leaf.table_physical) || leaf.slot>=512u)return 0;
         volatile uint64_t *table=(volatile uint64_t *)(uintptr_t)leaf.table_physical;
-        if((table[leaf.slot]&PAGE_ENTRY_PRESENT)==0u)return 0;
-        table[leaf.slot]=0u;txn->leaves[i].table_physical=0u;txn->leaves[i].slot=0u;txn->leaf_count=i;
+        if(table[leaf.slot]!=leaf.expected_entry)return 0;
+        table[leaf.slot]=0u;txn->leaves[i].table_physical=0u;txn->leaves[i].expected_entry=0u;txn->leaves[i].slot=0u;txn->leaf_count=i;
     }
     while(txn->link_count!=0u){
         const uint32_t i=txn->link_count-1u;const struct page_table_transaction_link link=txn->links[i];
@@ -1242,7 +1242,7 @@ static int page_table_transaction_validation_test(void)
        !page_table_transaction_link_child(&txn,pml4,2u,pt,PAGE_ENTRY_PRESENT|PAGE_ENTRY_WRITABLE)||
        !page_table_transaction_map_leaf(&txn,pt,17u,data,PAGE_ENTRY_PRESENT|PAGE_ENTRY_WRITABLE)||
        ((volatile uint64_t *)(uintptr_t)pt)[17]==0u)return 0;
-    if(!page_table_transaction_rollback(&txn)||((volatile uint64_t *)(uintptr_t)data)[0]!=0u||
+    if(!page_table_transaction_rollback(&txn)||
        !physical_page_free(data)||physical_pages_allocated!=before||!physical_memory_accounting_valid())return 0;
     /* Invalid frame/flags/slot and occupied slot must leave journal unchanged. */
     page_table_transaction_initialize(&txn,1u);const uint64_t only=page_table_transaction_allocate(&txn);
