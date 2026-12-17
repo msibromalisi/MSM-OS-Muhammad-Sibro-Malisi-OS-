@@ -1143,7 +1143,7 @@ static int page_table_detached_4k_translation_validation_test(void)
     if (page_table_translate_from_root(root, virtual_address, &translated) != -1 ||
         translated != 0xfeedfacefeedfaceull) return 0;
     pd_table[i2] = (pt & PAGE_ENTRY_ADDRESS_MASK) |
-                   PAGE_ENTRY_PRESENT | PAGE_ENTRY_WRITABLE;
+                   PAGE_ENTRY_PRESENT | PAGE_ENTRY_WRITABLE | PAGE_ENTRY_USER;
 
     volatile uint64_t *leaf_table = (volatile uint64_t *)(uintptr_t)pt;
     leaf_table[i1] = leaf;
