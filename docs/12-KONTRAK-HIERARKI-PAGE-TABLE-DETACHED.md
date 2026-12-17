@@ -104,3 +104,8 @@ Tahap eksperimental berikutnya menyediakan pemecahan satu PDE 2 MiB di dalam pag
 Setelah rollback berhasil, seluruh penghitung dan record journal harus dikosongkan agar tidak menyimpan alamat halaman yang sudah dilepas. Split ini hanya berlaku pada hierarki detached dan transaksi single-threaded. Tidak ada perubahan root aktif, CR3, atau TLB. Frame fisik yang ditunjuk oleh leaf tetap berada di luar kepemilikan transaksi; split hanya mengubah representasi page-table, bukan mengalokasikan atau membebaskan frame data.
 
 **Belum didukung:** PAT, NX, 1 GiB huge-page, splitting pada root aktif, TLB invalidation/shootdown, serta sinkronisasi SMP. QEMU CI tidak membuktikan kompatibilitas hardware fisik.
+
+
+## Referensi frame data pada leaf detached
+
+API transaksi leaf 4 KiB mempertahankan penghitung referensi per frame fisik yang dikelola PMM. Setiap leaf yang berhasil dipasang menaikkan penghitung; alias diperbolehkan selama penghitung tidak melampaui `UINT16_MAX`. Journal leaf menyimpan alamat frame data yang tepat. Rollback terlebih dahulu memvalidasi entry dan penghitung, lalu menghapus leaf dan menurunkan referensi satu per satu. `physical_page_free()` menolak frame dengan penghitung referensi bukan nol. Dengan demikian frame tidak dapat dilepas saat masih ditunjuk oleh leaf yang dibuat melalui API transaksi ini. Frame tetap milik pemanggil; rollback tidak membebaskan frame data. Penghitung ini belum mencakup mapping huge-page yang sudah ada dan hanya melacak leaf 4 KiB yang dibuat melalui API transaksi.

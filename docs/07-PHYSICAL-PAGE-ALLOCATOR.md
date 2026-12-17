@@ -53,3 +53,8 @@ Smoke test melepas satu halaman hasil alokasi, memeriksa perubahan penghitung, m
 ## Pemisahan lifecycle halaman page-table
 
 API PMM generik menolak frame yang tercatat pada registry page-table. Jalur khusus `page_table_page_release` melakukan pemeriksaan metadata parent, status referensi, ownership PMM, dan seluruh 512 entry kosong sebelum memakai jalur pelepasan internal yang diizinkan untuk page-table. Tes boot memastikan pemanggilan `physical_page_free` langsung terhadap page-table gagal tanpa mengubah registry, ownership, allocation bitmap, atau accounting. Ini mencegah frame yang masih dikenali sebagai struktur paging kembali beredar sebagai halaman bebas.
+
+
+## Perlindungan frame yang masih dipetakan
+
+PMM generik menolak pelepasan frame ketika penghitung referensi leaf detached 4 KiB bukan nol. Referensi dibuat dan dilepas oleh API transaksi page-table; pelepasan hanya terjadi setelah rollback memvalidasi dan menghapus leaf yang dicatat. Cakupan ini belum mencakup semua kemungkinan mapping atau root aktif.
