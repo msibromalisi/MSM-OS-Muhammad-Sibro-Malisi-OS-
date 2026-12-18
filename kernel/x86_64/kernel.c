@@ -1646,7 +1646,8 @@ static int page_table_address_space_owned_graph_valid(
     const struct page_table_address_space *space)
 {
     if (space == (const struct page_table_address_space *)0 ||
-        space->state != PAGE_TABLE_ADDRESS_SPACE_BUILDING ||
+        (space->state != PAGE_TABLE_ADDRESS_SPACE_BUILDING &&
+         space->state != PAGE_TABLE_ADDRESS_SPACE_SEALED) ||
         space->root_physical < FIRST_ALLOCATABLE_ADDRESS ||
         space->root_physical >= PHYSICAL_LIMIT ||
         (space->root_physical & ((uint64_t)PAGE_SIZE - 1u)) != 0u ||
@@ -1693,6 +1694,7 @@ static int page_table_address_space_owned_graph_valid(
         }
     }
 
+    uint32_t previous_child_index = 0u;
     for (uint32_t i = 0u; i < txn->link_count; ++i) {
         const struct page_table_transaction_link link = txn->links[i];
         if (link.slot >= 512u || link.parent_physical == link.child_physical ||
@@ -1705,7 +1707,9 @@ static int page_table_address_space_owned_graph_valid(
             if (txn->allocations[j] == link.parent_physical) parent_index = j;
             if (txn->allocations[j] == link.child_physical) child_index = j;
         }
-        if (parent_index >= child_index || child_index == 0u) return 0;
+        if (parent_index >= child_index || child_index == 0u ||
+            (i != 0u && child_index <= previous_child_index)) return 0;
+        previous_child_index = child_index;
         const uint32_t parent_page = (uint32_t)(link.parent_physical >> PAGE_SHIFT);
         const uint32_t child_page = (uint32_t)(link.child_physical >> PAGE_SHIFT);
         if (!page_table_parent_relation_matches(child_page, parent_page, link.slot))
@@ -1735,6 +1739,24 @@ static int page_table_address_space_owned_graph_valid(
         const uint32_t frame_page = (uint32_t)(leaf.frame_physical >> PAGE_SHIFT);
         if (page_table_page_is_registered(frame_page) ||
             !page_is_owned(frame_page) || !page_is_allocated(frame_page))
+            return 0;
+        uint64_t rebuilt_entry = 0u;
+        if (!page_table_leaf_entry_build(leaf.frame_physical,
+                leaf.expected_entry & ~PAGE_ENTRY_ADDRESS_MASK, &rebuilt_entry) ||
+            rebuilt_entry != leaf.expected_entry)
+            return 0;
+        /* A managed 4 KiB leaf belongs only in a PT at depth three below PML4. */
+        uint32_t table_page = (uint32_t)(leaf.table_physical >> PAGE_SHIFT);
+        uint32_t depth = 0u;
+        while (page_table_parent_page_plus_one[table_page] != 0u) {
+            const uint32_t parent_page =
+                page_table_parent_page_plus_one[table_page] - 1u;
+            if (parent_page >= PHYSICAL_PAGE_COUNT || ++depth > 3u)
+                return 0;
+            table_page = parent_page;
+        }
+        if (table_page != (uint32_t)(space->root_physical >> PAGE_SHIFT) ||
+            depth != 3u)
             return 0;
         uint32_t aliases = 0u;
         for (uint32_t j = 0u; j < txn->leaf_count; ++j) {
