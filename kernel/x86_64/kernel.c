@@ -2095,8 +2095,8 @@ static int page_table_address_space_create_child_table(
 
     if (!page_table_transaction_link_child(
             &space->owned, parent_physical, slot, child, flags)) {
-        --space->owned.allocation_count;
         if (!page_table_page_release(child)) return 0;
+        --space->owned.allocation_count;
         return 0;
     }
 
@@ -2359,7 +2359,10 @@ static int page_table_address_space_lifecycle_validation_test(void)
         page_table_address_space_create_child_table(&native, pt, 4u,
             PAGE_ENTRY_PRESENT | PAGE_ENTRY_WRITABLE, &data) ||
         page_table_address_space_create_child_table(&native, pd, 512u,
-            PAGE_ENTRY_PRESENT | PAGE_ENTRY_WRITABLE, &data))
+            PAGE_ENTRY_PRESENT | PAGE_ENTRY_WRITABLE, &data) ||
+        page_table_address_space_create_child_table(&native, pd, 4u,
+            PAGE_ENTRY_PRESENT | (1ull << 63u), &data) ||
+        native.owned_page_count != 4u || data != 0u)
         return 0;
 
     data = physical_page_allocate();
