@@ -1982,8 +1982,8 @@ static int page_table_address_space_transaction_adoption_validation_test(void)
 static int page_table_address_space_lifecycle_validation_test(void)
 {
     const uint32_t allocated_before = physical_pages_allocated;
-    struct page_table_address_space space = { 0u, 0u, 0u, 0u };
-    struct page_table_address_space building = { 0u, 0u, 0u, 0u };
+    struct page_table_address_space space = { 0 };
+    struct page_table_address_space building = { 0 };
     uint64_t translated = 0xfeedfacefeedfaceull;
 
     if (page_table_address_space_initialize((struct page_table_address_space *)0) ||
