@@ -1924,6 +1924,15 @@ static int page_table_address_space_is_leaf_table(
             &space->owned, table_physical))
         return 0;
 
+    /*
+     * Split-generated PTs are immutable in this API: their 512 inherited
+     * entries are accounted for by the split record, not leaf records.
+     * A future overlay journal can safely add/remove entries there.
+     */
+    for (uint32_t i = 0u; i < space->owned.split_count; ++i)
+        if (space->owned.splits[i].child_physical == table_physical)
+            return 0;
+
     uint32_t page = (uint32_t)(table_physical >> PAGE_SHIFT);
     uint32_t depth = 0u;
     if (!page_table_parent_metadata_consistent(page)) return 0;
