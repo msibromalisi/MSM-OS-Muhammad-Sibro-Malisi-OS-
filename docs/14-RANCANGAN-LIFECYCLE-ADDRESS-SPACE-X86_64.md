@@ -191,7 +191,7 @@ Batas tetap: seluruh operasi detached dan single-CPU. Tidak ada aktivasi CR3, TL
 
 Address space yang masih berstatus BUILDING kini menyediakan wrapper map dan unmap 4 KiB yang memakai journal transaksi milik address space sebagai sumber kebenaran.
 
-- Operasi hanya menerima tabel PT yang terdaftar dalam graph milik address space dan tepat berada tiga parent-edge di bawah root PML4. PT hasil split 2 MiB juga memenuhi kedalaman tersebut.
+- Operasi hanya menerima tabel PT biasa yang terdaftar dalam graph milik address space dan tepat berada tiga parent-edge di bawah root PML4. PT hasil split 2 MiB sengaja ditolak: 512 entry warisannya masih dimiliki oleh split journal dan belum memiliki mekanisme overlay leaf yang aman.
 - Map melakukan validasi graph sebelum mutasi, memeriksa kapasitas journal, slot kosong, validitas entry, ownership/alokasi frame data, larangan memakai frame page-table, dan batas mapping-reference sebelum meneruskan ke API transaksi.
 - Unmap hanya menghapus leaf yang tercatat dalam journal. Referensi frame dikurangi melalui jalur transaksi yang sudah memeriksa entry dan konsistensi alias.
 - Graph divalidasi kembali setelah operasi. Kegagalan preflight tidak mengubah page table maupun journal.
