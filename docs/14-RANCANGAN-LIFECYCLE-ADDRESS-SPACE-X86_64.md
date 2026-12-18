@@ -149,3 +149,21 @@ Keputusan tersebut harus dibuat dari bukti kode dan dukungan hardware, bukan dit
 ## Status rilis
 
 Dokumen ini hanya menambah kontrak desain. Kernel tetap eksperimental. Lulus build/ISO/QEMU tidak berarti address-space management, GUI, driver, installer, dukungan ARM64/mobile, atau kesiapan instalasi fisik telah tersedia.
+
+
+## Implementasi awal yang telah ditambahkan
+
+Tahap implementasi awal memperkenalkan objek address space yang dapat mengadopsi satu transaksi detached secara eksplisit. Cakupan saat ini dibatasi sebagai berikut:
+
+- Root PML4 harus menjadi alokasi pertama dalam transaksi dan tidak boleh memiliki parent.
+- Setiap page-table allocation lain harus memiliki tepat satu parent yang tercatat.
+- Urutan alokasi dan link harus parent-before-child agar rollback dapat melepas tabel dari bawah ke atas.
+- Seluruh entry nonzero pada setiap tabel yang diadopsi harus cocok dengan tepat satu child link atau leaf 4 KiB yang tercatat.
+- Leaf 4 KiB hanya diterima pada tabel PT di kedalaman tiga tingkat dari PML4.
+- Frame data harus allocated, owned, bukan page-table, dan memiliki mapping-reference count yang cukup untuk semua alias transaksi.
+- Adopsi menolak split 2 MiB pada versi awal; dukungan split memerlukan kontrak terpisah untuk menghitung dan melepas 512 leaf turunan tanpa salah membebaskan frame data.
+- Jika validasi gagal, objek address space dan transaksi sumber tidak berubah.
+- Jika adopsi berhasil, journal transaksi dipindahkan ke objek address space dan transaksi sumber dikosongkan.
+- Destroy detached menggunakan rollback tervalidasi untuk melepas leaf, link, dan page-table allocation; frame data tetap dimiliki pemanggil dan tidak otomatis dibebaskan.
+
+Tahap ini tetap detached dan single-CPU. Belum ada CR3 activation, TLB invalidation, shared kernel subtree, SMP shootdown, atau user process isolation. Pengujian harus membuktikan graph malformed ditolak tanpa mutasi, translasi 4 KiB berhasil, dan destroy mengembalikan seluruh page-table allocation serta mapping reference ke kondisi awal.
