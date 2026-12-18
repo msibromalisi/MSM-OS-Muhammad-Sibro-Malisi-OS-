@@ -186,3 +186,17 @@ PTE turunan split mewarisi mapping huge-page yang sudah ada. PTE tersebut tidak 
 Pengujian QEMU menambahkan kasus adopsi graph PML4→PDPT→PD→PT hasil split, memodifikasi satu PTE untuk memastikan adopsi menolak graph yang rusak tanpa mengosongkan transaksi, memverifikasi translasi pada dua offset dalam rentang 2 MiB, lalu menghancurkan address space dan memeriksa PMM accounting kembali ke baseline.
 
 Batas tetap: seluruh operasi detached dan single-CPU. Tidak ada aktivasi CR3, TLB invalidation, SMP shootdown, shared subtree, atau pemetaan aktif.
+
+## Operasi leaf 4 KiB pada address space BUILDING
+
+Address space yang masih berstatus BUILDING kini menyediakan wrapper map dan unmap 4 KiB yang memakai journal transaksi milik address space sebagai sumber kebenaran.
+
+- Operasi hanya menerima tabel PT biasa yang terdaftar dalam graph milik address space dan tepat berada tiga parent-edge di bawah root PML4. PT hasil split 2 MiB sengaja ditolak: 512 entry warisannya masih dimiliki oleh split journal dan belum memiliki mekanisme overlay leaf yang aman.
+- Map melakukan validasi graph sebelum mutasi, memeriksa kapasitas journal, slot kosong, validitas entry, ownership/alokasi frame data, larangan memakai frame page-table, dan batas mapping-reference sebelum meneruskan ke API transaksi.
+- Unmap hanya menghapus leaf yang tercatat dalam journal. Referensi frame dikurangi melalui jalur transaksi yang sudah memeriksa entry dan konsistensi alias.
+- Graph divalidasi kembali setelah operasi. Kegagalan preflight tidak mengubah page table maupun journal.
+- Operasi ini menolak address space SEALED. Setelah seal, interface map/unmap BUILDING tidak dapat mengubah mapping.
+
+Pengujian QEMU memperluas skenario adopsi: unmap leaf awal, map ulang, menambahkan alias ke frame yang sama, menghapus alias, memeriksa reference count pada setiap langkah, lalu seal, translate, destroy, dan memastikan accounting kembali ke baseline.
+
+Cakupan masih terbatas pada leaf 4 KiB yang dikelola journal. Ini bukan interface untuk mengubah mapping aktif, bukan unmap dari split-generated PTE yang diwarisi, dan tidak menambah CR3/TLB/SMP support.
