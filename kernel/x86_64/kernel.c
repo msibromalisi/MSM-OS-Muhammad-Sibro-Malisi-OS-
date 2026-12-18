@@ -1910,7 +1910,7 @@ static int page_table_address_space_adopt_transaction(
 
 /*
  * A managed 4 KiB leaf table must be exactly three parent edges below
- * this address space's PML4 root. Split-generated PTs qualify as well.
+ * this address space's PML4 root. Split-generated PTs are intentionally excluded.
  */
 static int page_table_address_space_is_leaf_table(
     const struct page_table_address_space *space,
