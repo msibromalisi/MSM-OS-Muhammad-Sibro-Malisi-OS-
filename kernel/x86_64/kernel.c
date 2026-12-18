@@ -1908,6 +1908,92 @@ static int page_table_address_space_adopt_transaction(
     return 1;
 }
 
+/*
+ * A managed 4 KiB leaf table must be exactly three parent edges below
+ * this address space's PML4 root. Split-generated PTs qualify as well.
+ */
+static int page_table_address_space_is_leaf_table(
+    const struct page_table_address_space *space,
+    uint64_t table_physical)
+{
+    if (space == (const struct page_table_address_space *)0 ||
+        table_physical < FIRST_ALLOCATABLE_ADDRESS ||
+        table_physical >= PHYSICAL_LIMIT ||
+        (table_physical & ((uint64_t)PAGE_SIZE - 1u)) != 0u ||
+        !page_table_transaction_contains_allocation(
+            &space->owned, table_physical))
+        return 0;
+
+    uint32_t page = (uint32_t)(table_physical >> PAGE_SHIFT);
+    uint32_t depth = 0u;
+    if (!page_table_parent_metadata_consistent(page)) return 0;
+    while (page_table_parent_page_plus_one[page] != 0u) {
+        const uint32_t parent =
+            page_table_parent_page_plus_one[page] - 1u;
+        if (parent >= PHYSICAL_PAGE_COUNT || ++depth > 3u ||
+            !page_table_parent_metadata_consistent(parent))
+            return 0;
+        page = parent;
+    }
+    return page == (uint32_t)(space->root_physical >> PAGE_SHIFT) &&
+        depth == 3u;
+}
+
+/*
+ * BUILDING-only leaf operations preserve the transaction journal as the
+ * source of truth. Sealed spaces remain immutable through this interface.
+ */
+static int page_table_address_space_map_4k(
+    struct page_table_address_space *space,
+    uint64_t table_physical,
+    uint32_t slot,
+    uint64_t frame_physical,
+    uint64_t flags)
+{
+    uint64_t entry = 0u;
+    if (space == (struct page_table_address_space *)0 ||
+        space->state != PAGE_TABLE_ADDRESS_SPACE_BUILDING ||
+        !page_table_address_space_owned_graph_valid(space) ||
+        !page_table_address_space_is_leaf_table(space, table_physical) ||
+        slot >= 512u ||
+        space->owned.leaf_count >= space->owned.leaf_capacity ||
+        !page_table_leaf_entry_build(frame_physical, flags, &entry))
+        return 0;
+
+    const uint32_t frame_page = (uint32_t)(frame_physical >> PAGE_SHIFT);
+    if (page_table_page_is_registered(frame_page) ||
+        !page_is_owned(frame_page) || !page_is_allocated(frame_page) ||
+        physical_page_mapping_references[frame_page] == UINT16_MAX)
+        return 0;
+
+    volatile uint64_t *table =
+        (volatile uint64_t *)(uintptr_t)table_physical;
+    if (table[slot] != 0u) return 0;
+
+    if (!page_table_transaction_map_leaf(
+            &space->owned, table_physical, slot, frame_physical, flags))
+        return 0;
+    return page_table_address_space_owned_graph_valid(space);
+}
+
+static int page_table_address_space_unmap_4k(
+    struct page_table_address_space *space,
+    uint64_t table_physical,
+    uint32_t slot)
+{
+    if (space == (struct page_table_address_space *)0 ||
+        space->state != PAGE_TABLE_ADDRESS_SPACE_BUILDING ||
+        !page_table_address_space_owned_graph_valid(space) ||
+        !page_table_address_space_is_leaf_table(space, table_physical) ||
+        slot >= 512u)
+        return 0;
+
+    if (!page_table_transaction_unmap_leaf(
+            &space->owned, table_physical, slot))
+        return 0;
+    return page_table_address_space_owned_graph_valid(space);
+}
+
 static int page_table_address_space_create_detached(struct page_table_address_space *space)
 {
     if (space == (struct page_table_address_space *)0 ||
@@ -2035,6 +2121,18 @@ static int page_table_address_space_transaction_adoption_validation_test(void)
         txn.allocation_count != 0u || txn.link_count != 0u || txn.leaf_count != 0u ||
         space.state != PAGE_TABLE_ADDRESS_SPACE_BUILDING ||
         space.owned_page_count != 4u ||
+        !page_table_address_space_unmap_4k(&space, pt, 4u) ||
+        physical_page_mapping_references[(uint32_t)(data >> PAGE_SHIFT)] != 0u ||
+        !page_table_address_space_map_4k(&space, pt, 4u, data,
+            PAGE_ENTRY_PRESENT | PAGE_ENTRY_WRITABLE | PAGE_ENTRY_USER) ||
+        physical_page_mapping_references[(uint32_t)(data >> PAGE_SHIFT)] != 1u ||
+        !page_table_address_space_map_4k(&space, pt, 5u, data,
+            PAGE_ENTRY_PRESENT | PAGE_ENTRY_WRITABLE | PAGE_ENTRY_USER) ||
+        physical_page_mapping_references[(uint32_t)(data >> PAGE_SHIFT)] != 2u ||
+        !page_table_address_space_unmap_4k(&space, pt, 5u) ||
+        physical_page_mapping_references[(uint32_t)(data >> PAGE_SHIFT)] != 1u ||
+        page_table_address_space_map_4k(&space, pt, 4u, data,
+            PAGE_ENTRY_PRESENT | PAGE_ENTRY_WRITABLE | PAGE_ENTRY_USER) ||
         !page_table_address_space_seal(&space) ||
         space.state != PAGE_TABLE_ADDRESS_SPACE_SEALED ||
         page_table_address_space_translate(&space, virtual_address, &translated) != 1 ||
