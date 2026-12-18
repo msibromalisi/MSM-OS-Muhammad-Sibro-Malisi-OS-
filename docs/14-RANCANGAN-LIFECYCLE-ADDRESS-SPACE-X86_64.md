@@ -167,3 +167,22 @@ Tahap implementasi awal memperkenalkan objek address space yang dapat mengadopsi
 - Destroy detached menggunakan rollback tervalidasi untuk melepas leaf, link, dan page-table allocation; frame data tetap dimiliki pemanggil dan tidak otomatis dibebaskan.
 
 Tahap ini tetap detached dan single-CPU. Belum ada CR3 activation, TLB invalidation, shared kernel subtree, SMP shootdown, atau user process isolation. Pengujian harus membuktikan graph malformed ditolak tanpa mutasi, translasi 4 KiB berhasil, dan destroy mengembalikan seluruh page-table allocation serta mapping reference ke kondisi awal.
+
+
+## Implementasi split 2 MiB pada adopsi address space
+
+Tahap lanjutan memperluas validasi graph agar dapat menerima transaksi yang memiliki satu atau lebih record split 2 MiB, selama setiap split dibuat oleh API transaksi detached dan seluruh prasyarat berikut terpenuhi:
+
+- Record split harus menunjuk parent PD dan child PT yang keduanya dimiliki transaksi.
+- Parent harus berada tepat dua edge di bawah root PML4; child PT berada pada kedalaman tiga.
+- Entry parent harus tepat sama dengan alamat child dan flag intermediate yang diturunkan dari PDE 2 MiB asal.
+- PDE asal harus present, large, aligned, berada dalam batas fisik, serta tidak mengandung reserved bit atau PAT-large yang belum didukung.
+- Seluruh 512 PTE hasil split harus cocok persis dengan base fisik, offset 4 KiB, dan flag yang dicatat pada journal.
+- Tidak boleh ada record split ganda untuk parent/slot yang sama.
+- Seluruh entry nonzero pada graph tetap harus terhitung tepat satu kali: link, leaf eksplisit, atau satu set 512 PTE yang dimiliki satu split record.
+
+PTE turunan split mewarisi mapping huge-page yang sudah ada. PTE tersebut tidak menambah physical_page_mapping_references, karena registry referensi saat ini hanya mencakup leaf 4 KiB yang dibuat melalui page_table_transaction_map_leaf. Karena itu, dukungan ini tidak boleh ditafsirkan sebagai ownership/refcount global untuk frame yang dipetakan oleh huge page.
+
+Pengujian QEMU menambahkan kasus adopsi graph PML4→PDPT→PD→PT hasil split, memodifikasi satu PTE untuk memastikan adopsi menolak graph yang rusak tanpa mengosongkan transaksi, memverifikasi translasi pada dua offset dalam rentang 2 MiB, lalu menghancurkan address space dan memeriksa PMM accounting kembali ke baseline.
+
+Batas tetap: seluruh operasi detached dan single-CPU. Tidak ada aktivasi CR3, TLB invalidation, SMP shootdown, shared subtree, atau pemetaan aktif.
