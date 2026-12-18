@@ -2034,7 +2034,7 @@ static int page_table_address_space_create_detached(struct page_table_address_sp
         }
     }
 
-    page_table_transaction_initialize(&space->owned, 1u);
+    page_table_transaction_initialize(&space->owned, PAGE_TABLE_TXN_MAX_ALLOCATIONS);
     space->owned.allocations[0] = root;
     space->owned.allocation_count = 1u;
     space->root_physical = root;
@@ -2048,6 +2048,63 @@ static int page_table_address_space_create_detached(struct page_table_address_sp
  * Seal v1 only accepts an empty root. This proves root ownership and lifecycle
  * without pretending that transaction-owned child graphs have been adopted.
  */
+/*
+ * Add one child table to an address space built from its own empty root.
+ * Parent depth is derived from validated parent metadata: PML4=0, PDPT=1,
+ * PD=2. A PT (depth 3) cannot own another table.
+ */
+static int page_table_address_space_create_child_table(
+    struct page_table_address_space *space,
+    uint64_t parent_physical,
+    uint32_t slot,
+    uint64_t flags,
+    uint64_t *child_physical_out)
+{
+    if (space == (struct page_table_address_space *)0 ||
+        child_physical_out == (uint64_t *)0 ||
+        space->state != PAGE_TABLE_ADDRESS_SPACE_BUILDING ||
+        !page_table_address_space_owned_graph_valid(space) ||
+        slot >= 512u ||
+        space->owned.allocation_count >= space->owned.allocation_capacity ||
+        space->owned.link_count >= space->owned.link_capacity ||
+        !page_table_transaction_contains_allocation(&space->owned, parent_physical))
+        return 0;
+
+    uint32_t parent_page = (uint32_t)(parent_physical >> PAGE_SHIFT);
+    uint32_t depth = 0u;
+    if (parent_physical < FIRST_ALLOCATABLE_ADDRESS ||
+        parent_physical >= PHYSICAL_LIMIT ||
+        (parent_physical & ((uint64_t)PAGE_SIZE - 1u)) != 0u ||
+        !page_table_parent_metadata_consistent(parent_page))
+        return 0;
+
+    while (page_table_parent_page_plus_one[parent_page] != 0u) {
+        const uint32_t ancestor =
+            page_table_parent_page_plus_one[parent_page] - 1u;
+        if (ancestor >= PHYSICAL_PAGE_COUNT || ++depth > 2u ||
+            !page_table_parent_metadata_consistent(ancestor))
+            return 0;
+        parent_page = ancestor;
+    }
+    if (parent_page != (uint32_t)(space->root_physical >> PAGE_SHIFT) ||
+        ((volatile uint64_t *)(uintptr_t)parent_physical)[slot] != 0u)
+        return 0;
+
+    const uint64_t child = page_table_transaction_allocate(&space->owned);
+    if (child == 0u) return 0;
+
+    if (!page_table_transaction_link_child(
+            &space->owned, parent_physical, slot, child, flags)) {
+        if (!page_table_page_release(child)) return 0;
+        --space->owned.allocation_count;
+        return 0;
+    }
+
+    space->owned_page_count = space->owned.allocation_count;
+    *child_physical_out = child;
+    return page_table_address_space_owned_graph_valid(space);
+}
+
 static int page_table_address_space_seal(struct page_table_address_space *space)
 {
     if (!page_table_address_space_owned_graph_valid(space)) return 0;
@@ -2278,6 +2335,50 @@ static int page_table_address_space_lifecycle_validation_test(void)
         building.state != PAGE_TABLE_ADDRESS_SPACE_DEAD ||
         physical_pages_allocated != allocated_before ||
         !physical_memory_accounting_valid()) return 0;
+
+    /*
+     * Build a complete PML4 -> PDPT -> PD -> PT path from a fresh root.
+     * This exercises native address-space ownership rather than transaction adoption.
+     */
+    struct page_table_address_space native = { 0 };
+    uint64_t pdpt = 0u, pd = 0u, pt = 0u;
+    uint64_t data = 0u;
+    translated = 0xfeedfacefeedfaceull;
+    if (!page_table_address_space_initialize(&native) ||
+        !page_table_address_space_create_detached(&native) ||
+        !page_table_address_space_create_child_table(&native,
+            native.root_physical, 1u,
+            PAGE_ENTRY_PRESENT | PAGE_ENTRY_WRITABLE | PAGE_ENTRY_USER, &pdpt) ||
+        !page_table_address_space_create_child_table(&native,
+            pdpt, 2u,
+            PAGE_ENTRY_PRESENT | PAGE_ENTRY_WRITABLE | PAGE_ENTRY_USER, &pd) ||
+        !page_table_address_space_create_child_table(&native,
+            pd, 3u,
+            PAGE_ENTRY_PRESENT | PAGE_ENTRY_WRITABLE | PAGE_ENTRY_USER, &pt) ||
+        native.owned_page_count != 4u ||
+        page_table_address_space_create_child_table(&native, pt, 4u,
+            PAGE_ENTRY_PRESENT | PAGE_ENTRY_WRITABLE, &data) ||
+        page_table_address_space_create_child_table(&native, pd, 512u,
+            PAGE_ENTRY_PRESENT | PAGE_ENTRY_WRITABLE, &data) ||
+        page_table_address_space_create_child_table(&native, pd, 4u,
+            PAGE_ENTRY_PRESENT | (1ull << 63u), &data) ||
+        native.owned_page_count != 4u || data != 0u)
+        return 0;
+
+    data = physical_page_allocate();
+    const uint64_t native_va =
+        (1ull << 39u) | (2ull << 30u) | (3ull << 21u) | (4ull << 12u) | 0x321u;
+    if (data == 0u ||
+        !page_table_address_space_map_4k(&native, pt, 4u, data,
+            PAGE_ENTRY_PRESENT | PAGE_ENTRY_WRITABLE | PAGE_ENTRY_USER) ||
+        !page_table_address_space_seal(&native) ||
+        page_table_address_space_translate(&native, native_va, &translated) != 1 ||
+        translated != data + 0x321u ||
+        !page_table_address_space_destroy_detached(&native) ||
+        !physical_page_free(data) ||
+        physical_pages_allocated != allocated_before ||
+        !physical_memory_accounting_valid())
+        return 0;
 
     return 1;
 }

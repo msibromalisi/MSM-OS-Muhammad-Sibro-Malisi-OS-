@@ -200,3 +200,11 @@ Address space yang masih berstatus BUILDING kini menyediakan wrapper map dan unm
 Pengujian QEMU memperluas skenario adopsi: unmap leaf awal, map ulang, menambahkan alias ke frame yang sama, menghapus alias, memeriksa reference count pada setiap langkah, lalu seal, translate, destroy, dan memastikan accounting kembali ke baseline.
 
 Cakupan masih terbatas pada leaf 4 KiB yang dikelola journal. Ini bukan interface untuk mengubah mapping aktif, bukan unmap dari split-generated PTE yang diwarisi, dan tidak menambah CR3/TLB/SMP support.
+
+## Pembangunan subtree langsung dari root BUILDING
+
+API `page_table_address_space_create_child_table` membangun satu edge pada satu waktu tanpa transaksi eksternal/adopsi. API hanya menerima parent yang telah tervalidasi dan dimiliki address space; kedalaman parent dibatasi PML4, PDPT, atau PD sehingga PT tidak dapat memiliki child table. Slot harus kosong, flags harus sesuai format intermediate entry, dan kapasitas allocation/link journal harus tersedia sebelum alokasi.
+
+Alokasi child dicatat parent-before-child, kemudian dihubungkan dan dimasukkan ke journal edge. Jika link gagal, child yang masih terlepas dilepas melalui allocator page-table sebelum allocation journal dikurangi. Graph dan accounting diuji kembali setelah tiap operasi. Kapasitas tetap dibatasi konstanta journal yang ada (maksimal empat page-table allocations dalam tahap ini).
+
+Regresi membangun PML4→PDPT→PD→PT dari root baru, menolak parent PT, slot di luar rentang, dan flags reserved tanpa mengubah output/owned-page count, lalu memetakan frame 4 KiB, seal, translate, destroy, serta memverifikasi PMM kembali ke baseline. Implementasi tetap detached; aktivasi CR3, TLB, SMP, dan shared subtree belum tersedia.
