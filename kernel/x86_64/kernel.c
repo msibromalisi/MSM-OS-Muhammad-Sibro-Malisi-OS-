@@ -1639,7 +1639,8 @@ static int page_table_address_space_initialize(struct page_table_address_space *
 
 /*
  * Validate a transaction-owned address-space graph without changing it.
- * v1 adopts 4 KiB transaction leaves only; split journals remain unsupported.
+ * Explicit 4 KiB leaves and journaled 2 MiB-to-4 KiB splits are supported.
+ * Split-generated PTEs are verified as a complete inherited 512-entry set.
  * Allocation order is parent-before-child so rollback can unlink in reverse.
  */
 static int page_table_address_space_owned_graph_valid(
@@ -1663,7 +1664,9 @@ static int page_table_address_space_owned_graph_valid(
         txn->link_capacity > PAGE_TABLE_TXN_MAX_LINKS ||
         txn->leaf_count > txn->leaf_capacity ||
         txn->leaf_capacity > PAGE_TABLE_TXN_MAX_LEAVES ||
-        txn->split_count != 0u || txn->allocation_count == 0u ||
+        txn->split_count > txn->split_capacity ||
+        txn->split_capacity > PAGE_TABLE_TXN_MAX_SPLITS ||
+        txn->allocation_count == 0u ||
         txn->allocations[0] != space->root_physical ||
         txn->link_count + 1u != txn->allocation_count)
         return 0;
@@ -1771,6 +1774,70 @@ static int page_table_address_space_owned_graph_valid(
         if (table[leaf.slot] != leaf.expected_entry) return 0;
     }
 
+    for (uint32_t i = 0u; i < txn->split_count; ++i) {
+        const struct page_table_transaction_split split = txn->splits[i];
+        if (split.slot >= 512u ||
+            !page_table_transaction_contains_allocation(txn, split.parent_physical) ||
+            !page_table_transaction_contains_allocation(txn, split.child_physical) ||
+            split.parent_physical == split.child_physical ||
+            (split.physical_base & (PAGE_MAPPING_SIZE_2M - 1u)) != 0u ||
+            split.physical_base >= PHYSICAL_LIMIT ||
+            PAGE_MAPPING_SIZE_2M > PHYSICAL_LIMIT - split.physical_base ||
+            (split.leaf_flags & ~PAGE_SPLIT_LEAF_FLAGS) != 0u ||
+            (split.leaf_flags & PAGE_ENTRY_PRESENT) == 0u ||
+            split.original_large_entry !=
+                (split.physical_base | split.leaf_flags | PAGE_ENTRY_LARGE) ||
+            (split.original_large_entry & PAGE_2M_RESERVED_LOW_MASK) != 0u ||
+            (split.original_large_entry & PAGE_ENTRY_PAT_LARGE) != 0u ||
+            !page_table_entry_high_bits_valid(split.original_large_entry))
+            return 0;
+
+        for (uint32_t j = 0u; j < i; ++j)
+            if (txn->splits[j].parent_physical == split.parent_physical &&
+                txn->splits[j].slot == split.slot) return 0;
+
+        uint32_t matching_links = 0u;
+        const uint64_t expected_link_entry = split.child_physical |
+            (split.original_large_entry &
+             (PAGE_ENTRY_PRESENT | PAGE_ENTRY_WRITABLE | PAGE_ENTRY_USER |
+              PAGE_ENTRY_WRITE_THROUGH | PAGE_ENTRY_CACHE_DISABLE));
+        for (uint32_t j = 0u; j < txn->link_count; ++j) {
+            const struct page_table_transaction_link link = txn->links[j];
+            if (link.parent_physical == split.parent_physical &&
+                link.child_physical == split.child_physical &&
+                link.slot == split.slot) ++matching_links;
+        }
+        if (matching_links != 1u) return 0;
+
+        /* The split parent must be a PD exactly two edges below the PML4. */
+        uint32_t parent_page = (uint32_t)(split.parent_physical >> PAGE_SHIFT);
+        uint32_t depth = 0u;
+        while (page_table_parent_page_plus_one[parent_page] != 0u) {
+            const uint32_t ancestor =
+                page_table_parent_page_plus_one[parent_page] - 1u;
+            if (ancestor >= PHYSICAL_PAGE_COUNT || ++depth > 2u) return 0;
+            parent_page = ancestor;
+        }
+        if (parent_page != (uint32_t)(space->root_physical >> PAGE_SHIFT) ||
+            depth != 2u) return 0;
+
+        volatile uint64_t *parent =
+            (volatile uint64_t *)(uintptr_t)split.parent_physical;
+        volatile uint64_t *child =
+            (volatile uint64_t *)(uintptr_t)split.child_physical;
+        if (parent[split.slot] != expected_link_entry) return 0;
+
+        for (uint32_t j = 0u; j < 512u; ++j) {
+            uint64_t expected_leaf = 0u;
+            if (!page_table_leaf_entry_build(
+                    split.physical_base +
+                        ((uint64_t)j * PAGE_MAPPING_SIZE_4K),
+                    split.leaf_flags, &expected_leaf) ||
+                child[j] != expected_leaf)
+                return 0;
+        }
+    }
+
     /*
      * Every nonzero entry in an owned table must be accounted for by exactly
      * one child link or one explicit transaction leaf. This rejects hidden
@@ -1788,6 +1855,13 @@ static int page_table_address_space_owned_graph_valid(
             for (uint32_t j = 0u; j < txn->leaf_count; ++j)
                 if (txn->leaves[j].table_physical == txn->allocations[i] &&
                     txn->leaves[j].slot == slot) ++matches;
+            /*
+             * A validated split journal owns every generated PTE in its
+             * child PT. These inherited entries are not data-frame refs.
+             */
+            for (uint32_t j = 0u; j < txn->split_count; ++j)
+                if (txn->splits[j].child_physical == txn->allocations[i])
+                    ++matches;
             if (matches != 1u) return 0;
         }
     }
@@ -1816,7 +1890,8 @@ static int page_table_address_space_adopt_transaction(
         txn->link_capacity > PAGE_TABLE_TXN_MAX_LINKS ||
         txn->leaf_count > txn->leaf_capacity ||
         txn->leaf_capacity > PAGE_TABLE_TXN_MAX_LEAVES ||
-        txn->split_count != 0u ||
+        txn->split_count > txn->split_capacity ||
+        txn->split_capacity > PAGE_TABLE_TXN_MAX_SPLITS ||
         txn->allocations[0] != root_physical)
         return 0;
 
@@ -1972,6 +2047,74 @@ static int page_table_address_space_transaction_adoption_validation_test(void)
         space.root_physical != 0u || space.owned_page_count != 0u ||
         physical_page_mapping_references[(uint32_t)(data >> PAGE_SHIFT)] != 0u ||
         !physical_page_free(data) ||
+        physical_pages_allocated != allocated_before ||
+        !physical_memory_accounting_valid())
+        return 0;
+
+    return 1;
+}
+
+static int page_table_address_space_split_adoption_validation_test(void)
+{
+    const uint32_t allocated_before = physical_pages_allocated;
+    struct page_table_transaction txn;
+    struct page_table_address_space space = { 0 };
+    struct page_table_address_space rejected = { 0 };
+    page_table_transaction_initialize(&txn, 4u);
+
+    const uint64_t root = page_table_transaction_allocate(&txn);
+    const uint64_t pdpt = page_table_transaction_allocate(&txn);
+    const uint64_t pd = page_table_transaction_allocate(&txn);
+    const uint64_t physical_base = 0x02000000ull;
+    const uint64_t original_large =
+        physical_base | PAGE_ENTRY_PRESENT | PAGE_ENTRY_WRITABLE |
+        PAGE_ENTRY_USER | PAGE_ENTRY_LARGE;
+    const uint64_t virtual_base =
+        (1ull << 39u) | (2ull << 30u) | (3ull << 21u);
+    uint64_t translated = 0xfeedfacefeedfaceull;
+
+    if (root == 0u || pdpt == 0u || pd == 0u ||
+        !page_table_transaction_link_child(&txn, root, 1u, pdpt,
+            PAGE_ENTRY_PRESENT | PAGE_ENTRY_WRITABLE | PAGE_ENTRY_USER) ||
+        !page_table_transaction_link_child(&txn, pdpt, 2u, pd,
+            PAGE_ENTRY_PRESENT | PAGE_ENTRY_WRITABLE | PAGE_ENTRY_USER))
+        return 0;
+
+    ((volatile uint64_t *)(uintptr_t)pd)[3] = original_large;
+    if (!page_table_transaction_split_2m(&txn, pd, 3u) ||
+        txn.allocation_count != 4u || txn.link_count != 3u ||
+        txn.split_count != 1u) return 0;
+
+    const uint64_t pt = txn.splits[0].child_physical;
+    volatile uint64_t *pt_entries = (volatile uint64_t *)(uintptr_t)pt;
+    const uint64_t expected_corrupt_entry = pt_entries[17];
+    pt_entries[17] ^= PAGE_ENTRY_WRITABLE;
+    if (page_table_address_space_adopt_transaction(&rejected, &txn, root) ||
+        txn.allocation_count != 4u || txn.link_count != 3u ||
+        txn.split_count != 1u ||
+        rejected.state != PAGE_TABLE_ADDRESS_SPACE_UNINITIALIZED)
+        return 0;
+    pt_entries[17] = expected_corrupt_entry;
+
+    if (!page_table_address_space_initialize(&space) ||
+        !page_table_address_space_adopt_transaction(&space, &txn, root) ||
+        txn.allocation_count != 0u || txn.link_count != 0u ||
+        txn.leaf_count != 0u || txn.split_count != 0u ||
+        space.state != PAGE_TABLE_ADDRESS_SPACE_BUILDING ||
+        space.owned_page_count != 4u ||
+        !page_table_address_space_seal(&space) ||
+        space.state != PAGE_TABLE_ADDRESS_SPACE_SEALED ||
+        page_table_address_space_translate(
+            &space, virtual_base + 0x123u, &translated) != 1 ||
+        translated != physical_base + 0x123u ||
+        page_table_address_space_translate(
+            &space, virtual_base + 0x1ff123u, &translated) != 1 ||
+        translated != physical_base + 0x1ff123u)
+        return 0;
+
+    if (!page_table_address_space_destroy_detached(&space) ||
+        space.state != PAGE_TABLE_ADDRESS_SPACE_DEAD ||
+        space.root_physical != 0u || space.owned_page_count != 0u ||
         physical_pages_allocated != allocated_before ||
         !physical_memory_accounting_valid())
         return 0;
@@ -2445,6 +2588,11 @@ void kernel_main(uint32_t multiboot_information_address)
         qemu_debug_exit(0x11u);
     }
     serial_write_string("MSM_OS_X86_64_ADDRESS_SPACE_ADOPT_OK\n");
+    if (!page_table_address_space_split_adoption_validation_test()) {
+        serial_write_string("MSM_OS_X86_64_ADDRESS_SPACE_SPLIT_ADOPT_FAIL\\n");
+        qemu_debug_exit(0x11u);
+    }
+    serial_write_string("MSM_OS_X86_64_ADDRESS_SPACE_SPLIT_ADOPT_OK\\n");
     if (!page_table_address_space_lifecycle_validation_test()) {
         serial_write_string("MSM_OS_X86_64_ADDRESS_SPACE_FAIL\n");
         qemu_debug_exit(0x11u);
