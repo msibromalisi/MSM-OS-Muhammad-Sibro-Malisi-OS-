@@ -1605,6 +1605,203 @@ static int page_table_transaction_validation_test(void)
     return 1;
 }
 
+
+/*
+ * First detached address-space lifecycle slice.
+ * Version 1 deliberately owns one empty PML4 root only. It does not adopt
+ * transaction-built subtrees, activate CR3, or perform TLB operations.
+ */
+#define PAGE_TABLE_ADDRESS_SPACE_UNINITIALIZED 0u
+#define PAGE_TABLE_ADDRESS_SPACE_BUILDING 1u
+#define PAGE_TABLE_ADDRESS_SPACE_SEALED 2u
+#define PAGE_TABLE_ADDRESS_SPACE_DEAD 3u
+
+struct page_table_address_space {
+    uint64_t root_physical;
+    uint32_t state;
+    uint32_t generation;
+    uint32_t owned_page_count;
+};
+
+static int page_table_address_space_initialize(struct page_table_address_space *space)
+{
+    if (space == (struct page_table_address_space *)0 ||
+        space->state != PAGE_TABLE_ADDRESS_SPACE_UNINITIALIZED ||
+        space->root_physical != 0u || space->generation != 0u ||
+        space->owned_page_count != 0u) return 0;
+    space->root_physical = 0u;
+    space->generation = 0u;
+    space->owned_page_count = 0u;
+    return 1;
+}
+
+static int page_table_address_space_create_detached(struct page_table_address_space *space)
+{
+    if (space == (struct page_table_address_space *)0 ||
+        space->state != PAGE_TABLE_ADDRESS_SPACE_UNINITIALIZED ||
+        space->root_physical != 0u || space->owned_page_count != 0u) return 0;
+
+    const uint64_t root = page_table_page_allocate();
+    if (root == 0u || root < FIRST_ALLOCATABLE_ADDRESS ||
+        root >= PHYSICAL_LIMIT ||
+        (root & ((uint64_t)PAGE_SIZE - 1u)) != 0u) {
+        if (root != 0u) (void)page_table_page_release(root);
+        return 0;
+    }
+
+    const uint32_t root_page = (uint32_t)(root >> PAGE_SHIFT);
+    if (!page_table_page_is_registered(root_page) ||
+        !page_table_parent_metadata_consistent(root_page) ||
+        page_table_page_is_referenced(root_page) ||
+        !page_is_owned(root_page) || !page_is_allocated(root_page)) {
+        (void)page_table_page_release(root);
+        return 0;
+    }
+
+    volatile uint64_t *entries = (volatile uint64_t *)(uintptr_t)root;
+    for (uint32_t i = 0u; i < 512u; ++i) {
+        if (entries[i] != 0u) {
+            (void)page_table_page_release(root);
+            return 0;
+        }
+    }
+
+    space->root_physical = root;
+    space->generation = 1u;
+    space->owned_page_count = 1u;
+    space->state = PAGE_TABLE_ADDRESS_SPACE_BUILDING;
+    return 1;
+}
+
+/*
+ * Seal v1 only accepts an empty root. This proves root ownership and lifecycle
+ * without pretending that transaction-owned child graphs have been adopted.
+ */
+static int page_table_address_space_seal(struct page_table_address_space *space)
+{
+    if (space == (struct page_table_address_space *)0 ||
+        space->state != PAGE_TABLE_ADDRESS_SPACE_BUILDING ||
+        space->root_physical < FIRST_ALLOCATABLE_ADDRESS ||
+        space->root_physical >= PHYSICAL_LIMIT ||
+        (space->root_physical & ((uint64_t)PAGE_SIZE - 1u)) != 0u ||
+        space->owned_page_count != 1u || space->generation == 0u) return 0;
+
+    const uint32_t root_page = (uint32_t)(space->root_physical >> PAGE_SHIFT);
+    if (!page_table_page_is_registered(root_page) ||
+        !page_table_parent_metadata_consistent(root_page) ||
+        page_table_page_is_referenced(root_page) ||
+        !page_is_owned(root_page) || !page_is_allocated(root_page)) return 0;
+
+    volatile uint64_t *entries =
+        (volatile uint64_t *)(uintptr_t)space->root_physical;
+    for (uint32_t i = 0u; i < 512u; ++i) {
+        if (entries[i] != 0u) return 0;
+    }
+
+    space->state = PAGE_TABLE_ADDRESS_SPACE_SEALED;
+    return 1;
+}
+
+/* Translation is read-only and is exposed only after the empty root is sealed. */
+static int page_table_address_space_translate(
+    const struct page_table_address_space *space,
+    uint64_t virtual_address,
+    uint64_t *physical_out)
+{
+    if (space == (const struct page_table_address_space *)0 ||
+        space->state != PAGE_TABLE_ADDRESS_SPACE_SEALED ||
+        space->root_physical == 0u || physical_out == (uint64_t *)0) return -1;
+    return page_table_translate_from_root(
+        space->root_physical, virtual_address, physical_out);
+}
+
+/*
+ * Destroy is restricted to never-active v1 roots. The root must remain empty,
+ * unreferenced, and exclusively owned. Data frames are never freed here.
+ */
+static int page_table_address_space_destroy_detached(
+    struct page_table_address_space *space)
+{
+    if (space == (struct page_table_address_space *)0 ||
+        (space->state != PAGE_TABLE_ADDRESS_SPACE_BUILDING &&
+         space->state != PAGE_TABLE_ADDRESS_SPACE_SEALED) ||
+        space->root_physical < FIRST_ALLOCATABLE_ADDRESS ||
+        space->root_physical >= PHYSICAL_LIMIT ||
+        (space->root_physical & ((uint64_t)PAGE_SIZE - 1u)) != 0u ||
+        space->owned_page_count != 1u || space->generation == 0u) return 0;
+
+    const uint32_t root_page = (uint32_t)(space->root_physical >> PAGE_SHIFT);
+    if (!page_table_page_is_registered(root_page) ||
+        !page_table_parent_metadata_consistent(root_page) ||
+        page_table_page_is_referenced(root_page) ||
+        !page_is_owned(root_page) || !page_is_allocated(root_page)) return 0;
+
+    volatile uint64_t *entries =
+        (volatile uint64_t *)(uintptr_t)space->root_physical;
+    for (uint32_t i = 0u; i < 512u; ++i) {
+        if (entries[i] != 0u) return 0;
+    }
+
+    if (!page_table_page_release(space->root_physical)) return 0;
+    space->root_physical = 0u;
+    space->owned_page_count = 0u;
+    space->state = PAGE_TABLE_ADDRESS_SPACE_DEAD;
+    return 1;
+}
+
+static int page_table_address_space_lifecycle_validation_test(void)
+{
+    const uint32_t allocated_before = physical_pages_allocated;
+    struct page_table_address_space space = { 0u, 0u, 0u, 0u };
+    struct page_table_address_space building = { 0u, 0u, 0u, 0u };
+    uint64_t translated = 0xfeedfacefeedfaceull;
+
+    if (page_table_address_space_initialize((struct page_table_address_space *)0) ||
+        page_table_address_space_create_detached((struct page_table_address_space *)0) ||
+        !page_table_address_space_initialize(&space) ||
+        !page_table_address_space_create_detached(&space) ||
+        space.state != PAGE_TABLE_ADDRESS_SPACE_BUILDING ||
+        space.root_physical == 0u || space.owned_page_count != 1u ||
+        page_table_address_space_translate(&space, 0x1000u, &translated) != -1)
+        return 0;
+
+    volatile uint64_t *root =
+        (volatile uint64_t *)(uintptr_t)space.root_physical;
+    root[0] = PAGE_ENTRY_PRESENT | PAGE_ENTRY_WRITABLE;
+    if (page_table_address_space_seal(&space) ||
+        space.state != PAGE_TABLE_ADDRESS_SPACE_BUILDING ||
+        page_table_address_space_destroy_detached(&space) ||
+        space.state != PAGE_TABLE_ADDRESS_SPACE_BUILDING) return 0;
+    root[0] = 0u;
+
+    if (!page_table_address_space_seal(&space) ||
+        space.state != PAGE_TABLE_ADDRESS_SPACE_SEALED ||
+        page_table_address_space_translate(&space, 0x1000u, &translated) != 0 ||
+        translated != 0xfeedfacefeedfaceull) return 0;
+
+    root[0] = PAGE_ENTRY_PRESENT | PAGE_ENTRY_WRITABLE;
+    if (page_table_address_space_destroy_detached(&space) ||
+        space.state != PAGE_TABLE_ADDRESS_SPACE_SEALED ||
+        space.root_physical == 0u) return 0;
+    root[0] = 0u;
+
+    if (!page_table_address_space_destroy_detached(&space) ||
+        space.state != PAGE_TABLE_ADDRESS_SPACE_DEAD ||
+        space.root_physical != 0u || space.owned_page_count != 0u ||
+        page_table_address_space_destroy_detached(&space) ||
+        physical_pages_allocated != allocated_before ||
+        !physical_memory_accounting_valid()) return 0;
+
+    if (!page_table_address_space_initialize(&building) ||
+        !page_table_address_space_create_detached(&building) ||
+        !page_table_address_space_destroy_detached(&building) ||
+        building.state != PAGE_TABLE_ADDRESS_SPACE_DEAD ||
+        physical_pages_allocated != allocated_before ||
+        !physical_memory_accounting_valid()) return 0;
+
+    return 1;
+}
+
 static int page_table_page_allocator_validation_test(void)
 {
     const uint32_t allocated_before = physical_pages_allocated;
@@ -2013,6 +2210,12 @@ void kernel_main(uint32_t multiboot_information_address)
         qemu_debug_exit(0x11u);
     }
     serial_write_string("MSM_OS_X86_64_PAGE_TABLE_ALLOC_OK\n");
+    if (!page_table_address_space_lifecycle_validation_test()) {
+        serial_write_string("MSM_OS_X86_64_ADDRESS_SPACE_FAIL\n");
+        qemu_debug_exit(0x11u);
+    }
+    serial_write_string("MSM_OS_X86_64_ADDRESS_SPACE_OK\n");
+
     if (!page_table_transaction_validation_test()) {
         serial_write_string("MSM_OS_X86_64_VMM_TXN_JOURNAL_FAIL\n");
         qemu_debug_exit(0x11u);
